@@ -71,6 +71,7 @@ python -m PyInstaller ^
     --name "!base_name!" ^
     --icon="app_icon.ico" ^
     --add-data "app_icon.ico;." ^
+    --add-data "assets\cup-of-coffee.png;." ^
     --collect-data customtkinter ^
     --collect-all tkinterdnd2 ^
     "!chosen_script!"

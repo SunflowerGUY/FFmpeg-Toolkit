@@ -47,11 +47,11 @@ single self-contained program instead, in a terminal in this folder:
     .venv/bin/python -m pip install pyinstaller
     sudo apt install -y binutils
     .venv/bin/python -m PyInstaller --noconfirm --onefile --windowed \
-        --name ffmpeg_toolkit_v11-0-L --collect-data customtkinter \
+        --name ffmpeg_toolkit_v11-5-L --collect-data customtkinter \
         --collect-all tkinterdnd2 \
-        ffmpeg_toolkit_v11-0-L.py
+        ffmpeg_toolkit_v11-5-L.py
 
-The result is dist/ffmpeg_toolkit_v11-0-L (Linux programs have no .exe).
+The result is dist/ffmpeg_toolkit_v11-5-L (Linux programs have no .exe).
 - It uses the ffmpeg that install.sh installed; ffmpeg isn't bundled inside it.
 - A program built on one Mint/Ubuntu version runs on that version and newer,
   so build on the oldest version you want to support.

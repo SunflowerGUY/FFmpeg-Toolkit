@@ -1,6 +1,6 @@
 # FFmpeg Toolkit 🎬🔧
 
-**Version 11.0** — 19 October 2026
+**Version 11.7** (Windows) — 9 December 2026 · **11.5-L** (Linux) — 14 November 2026
 
 A Vibe Coded, feature-rich, dark-themed desktop GUI for [FFmpeg](https://ffmpeg.org) built with Python and CustomTkinter, for **Windows** and **Linux**.
 Designed for content creators who work with audio editors and video editors such as [DaVinci Resolve](https://www.blackmagicdesign.com/products/davinciresolve) — fix, convert, inspect and process video files without touching the command line.
@@ -9,10 +9,50 @@ Designed for content creators who work with audio editors and video editors such
 
 ## 📸 Screenshot
 
-**Main Interface — v10.12 (Video Crop/Stretch/Resize)**
-![Main Interface](screenshots/Screenshot-v10-12-W.png)
+**Main Interface — v11.7 (one Files bar for every tool)**
+![Main Interface](screenshots/Screenshot-v11-7-W.png)
 
 ---
+
+## 🆕 What's new in 11.7
+
+- **About and "Buy us a coffee" in one window** — **Help → About FFmpeg Toolkit ☕** now has a coffee card, with a coffee cup picture and the PayPal link, built in. The separate Support window is gone. *(Windows)*
+
+## 🆕 What's new in 11.6
+
+- **One Files bar for every tool** — instead of an Input File and Output File box in every tool, there is now one **Files** bar above them all. Choose (or drop) a video once, then click from tool to tool: each tool picks it up, and the **Output File** is named for the tool you're on (`Holiday [proxy].mov`, `Holiday [720p].mp4` …). *(Windows)*
+  - A name you type or browse to is kept while you stay on that tool, and comes back when you return to it.
+  - Choose a different folder for the output, and the other tools save there too (for the same input file).
+  - **Batch ProRes Export** and **Batch Audio Convert** turn the bar into **Folders**: **Source Folder** (it starts as your input file's folder, and is scanned straight away) and a new **Output Folder** — the `PRORES` or `CONVERTED` subfolder, as before, unless you choose another.
+  - Going back to a tool that already has the file open keeps its state (trim points, preview).
+
+## 🆕 What's new in 11.5
+
+- **Keep the PC quick while converting** — a new tick box in Settings, on by default. FFmpeg runs at low priority and uses only 60% of the processor's threads (12 of 20 on an i7-12700F, 5 of 8 on a 4-core laptop), so other programs stay usable while a job runs. Jobs with heavy filters are just as fast; plain ones take about a fifth longer. Untick it for full speed.
+
+> The Linux version is at **11.5-L**: the 11.6 and 11.7 changes are in the Windows version only, for now.
+
+## 🆕 What's new in 11.4
+
+- **Easier colour sliders in the Basic Video Editor** — the sliders now cover just the useful range: Gamma -60 to +60, and Brightness, Contrast, Saturation, Deep blacks and Low mids -30 to +30 (they went to ±100, where the useful part was squeezed into a small stretch). Each step is a wider move of the mouse, and does the same as before.
+
+## 🆕 What's new in 11.3
+
+- **HDR films no longer look washed out** — Proxy Creator, Video Scaler (H.264), Basic Video Editor, Still Frame and Save Current Frame convert HDR (UHD Blu-ray HDR10, HLG) to ordinary SDR colours, as ProRes Export's "Convert to SDR" does. The Video Scaler keeps HDR when you choose H.265.
+- **True colours for every video** — most films don't say which colour formula they use; the Toolkit now reads them the way players do (HD as BT.709), so the Basic Video Editor's preview and Scopes, still frames and saved files all match what you see in a player. SD video made HD gets HD colours, and full-range phone video is converted to the usual TV range.
+- The log says what was done to the colours, and warns about Dolby Vision profile 5 files, which FFmpeg can't show correctly.
+
+## 🆕 What's new in 11.2
+
+- **Shadows in the Basic Video Editor** — two new sliders, **Deep blacks** and **Low mids**, lift or deepen just the darkest quarter or the next quarter of the picture's brightness, like DaVinci Resolve's zone controls. Black and white stay put and colours stay true; watch the bottom of the Scopes waveform as you move them.
+- **A truer colour preview** — the Basic Video Editor's preview now shows Brightness at the strength it will have in the new file (it looked about 15% weaker), and no longer nudges untouched pixels, so the scopes read exactly.
+
+## 🆕 What's new in 11.1
+
+- **Full speed when the window is behind another** — on Windows 11, FFmpeg jobs no longer slow to a crawl when the Toolkit isn't the window in front (Windows was keeping them on the slow "efficiency" cores of newer Intel processors).
+- **Audio Accessibility: sound bitrate to suit the channels** — AAC gets 128k for mono, 256k for stereo, 448k for 5.1 and 512k for 7.1, per track (5.1 used to get only 256k).
+- **Audio Accessibility: cover art and fonts kept in MKV** — a film's cover picture goes into the new MKV as a proper cover attachment instead of a second video track, and MKV attachments such as subtitle fonts are kept, so styled subtitles keep their look.
+- **Help windows no longer hide behind Scopes** — with the Basic Video Editor's Scopes window open, Help windows and messages now open in front of it.
 
 ## 🆕 What's new in 11.0
 
@@ -85,7 +125,7 @@ See the [Changelog](#-changelog) for the details, including the 9.3 fixes.
 
 ## ✨ Features
 
-> 📂 Drag a video from Explorer onto any **Input File** box to open it.
+> 📂 One **Files** bar sits above every tool (Windows): choose or drag a video onto its **Input File** box once, and every tool uses it. On the two batch tools it becomes **Source Folder** and **Output Folder**.
 >
 > 🖱️ The sidebar scrolls vertically — if the window is smaller than the full tool list, a scrollbar appears so every item stays reachable.
 
@@ -102,7 +142,7 @@ See the [Changelog](#-changelog) for the details, including the 9.3 fixes.
 | **Video Scaler** | Resizes a video for sharing, uploading or saving space. Resolution presets (2160p…360p) set the *short* side so portrait phone video is handled correctly; also 50% / 25% and custom sizes, with a Scale slider (×0.3 to ×3) for custom sizes. H.264 / H.265 on the CPU, or on an NVIDIA GPU when one is available. |
 | **Basic Video Editor** | Removes black edges from ill-formatted video files, and adjusts the picture's colour. **Stretch Mode** Pushes the Black Edges out-of-frame by stretching the picture. The frame's X/Y dimensions never change. **Crop Mode** Trims away the Black Edges, thus making the frame's X/Y dimensions smaller. Use the Arrow keys (on screen or on the keyboard) to trim in 2-pixel steps per side, always centred. Also incorporates a live Before / After preview on a checkerboard background. An optional **Resize** (2160p … 360p, 50%, 25%) happens in the same encode, so the video is only compressed once. **Gamma Adjust** (Red / Green / Blue, linked or unlinked) and **Basics** (Brightness / Contrast / Saturation) sliders change the colour in the same encode, shown live in the preview. Contrast pivots on the video's own average level, so dark films keep their shadows. **Show scopes** opens a waveform and RGB Parade of the preview. H.264 / H.265 on the CPU, or on an NVIDIA GPU when one is available. All audio tracks are copied untouched. |
 | **ProRes Export** | Converts video to Apple ProRes (Proxy / LT / 422 / HQ / 4444 / 4444 XQ). Smart colour tagging, HDR handling (keep HLG/PQ or tone-map to SDR Rec.709), constant-frame-rate conforming for phone footage, every audio track as 24-bit PCM, and an up-front output size estimate with a free-space check. |
-| **Batch ProRes Export** | The same ProRes conversion for a whole folder at once, with per-file size estimates and select all / none. |
+| **Batch ProRes Export** | The same ProRes conversion for a whole folder at once, with per-file size estimates and select all / none. Saves into a `PRORES` subfolder, or an Output Folder of your choice. |
 | **Clip & Track Editor** | Losslessly cuts a section of video and/or picks which audio and subtitle tracks to keep, without re-encoding. Built-in preview player, and a **Trim Video** panel: move the position slider (or step by 10 s, 1 s or one frame, or type a time) and click **Set Start Position** / **Set End Position**; a hazard-striped bar shows what's cut. **Save Current Frame as Image** saves the picture at that point. Uses output seeking to avoid black or frozen first frames and zeroes timestamps for Resolve. |
 | **Still Frame** | Extracts a frame-accurate single image from any timestamp using precise output seeking and high-quality scaling (`-sws_flags accurate_rnd+spline`). |
 
@@ -113,7 +153,7 @@ See the [Changelog](#-changelog) for the details, including the 9.3 fixes.
 | **Extract Audio** | Saves an audio track as a standalone file — uncompressed WAV (PCM) or AAC (`.m4a`). Pick one language track or all tracks (one file each). Surround tracks can be saved as-is, downmixed to stereo, or reduced to the dialogue (centre) channel. |
 | **Strip Audio** | Removes the audio while keeping the video, cover art and subtitles intact (`-map 0:v -map 0:s?`). |
 | **Audio Accessibility** | Custom-built accessibility tool for those who are hard of hearing — normalizes loudness before importing into DaVinci Resolve. Choose **Dynamic Normaliser** (`dynaudnorm`) for content-adaptive smoothing, or **Loudness Compression** (`loudnorm`) targeting **-14 LUFS** (YouTube/Spotify), **-16 LUFS** (Apple Music), **-20 LUFS** (a custom preset tuned for older film dialogue), **-23 LUFS** (Broadcast/EBU R128) or **-27 LUFS** (Netflix/Amazon). Process one language track or all of them, optionally downmix surround to a clear-dialogue stereo track, and pick **PCM** or **AAC** audio in an **MKV**, **MOV** or **MP4** container. Tick which subtitle tracks to keep. If the chosen container can't hold some of them (e.g. DVD/Blu-ray picture subtitles in MP4), you're warned **before** the run and can switch to MKV, leave out just those tracks, or cancel. Every run also writes an **`FF-Toolkit Conversion Report.txt`** documenting the input/output specs and the settings applied. |
-| **Batch Audio Convert** | Bulk-converts an entire folder of files (or a single file) in the background, with live progress and case-insensitive scanning. |
+| **Batch Audio Convert** | Bulk-converts an entire folder of files (or a single file) in the background, with live progress and case-insensitive scanning. Saves into a `CONVERTED` subfolder, or an Output Folder of your choice. |
 
 ### 💬 Subtitles
 
@@ -126,13 +166,14 @@ See the [Changelog](#-changelog) for the details, including the 9.3 fixes.
 | Tool | Description |
 |------|-------------|
 | **Custom Command** | Build your own FFmpeg command using a checkbox builder, or type/paste any command directly. |
-| **Settings** | Set the FFmpeg location, a default output folder, and remember the last-used input folder. |
+| **Settings** | Set the FFmpeg location, a default output folder, and remember the last-used input folder. Tick **Keep the PC quick while converting** (on by default) to keep other programs usable while FFmpeg works. |
 
 ### 📝 Output file names
 
-When you pick an input file, the **Output File** box fills in a suggested name with a tag describing what was done (e.g. `Movie (-23 LUFS).mkv`, `Movie [720p].mp4`; several tags share one set of brackets, as in `Movie [cropped_colour_720p].mp4`). You can type any name you like instead:
+When you pick an input file, the **Output File** box fills in a suggested name with a tag describing what the tool you're on does (e.g. `Movie (-23 LUFS).mkv`, `Movie [720p].mp4`; several tags share one set of brackets, as in `Movie [cropped_colour_720p].mp4`). Switch to another tool and the name changes to suit it. You can type any name you like instead:
 
-- Your name is **kept** when you click elsewhere or press Run.
+- Your name is **kept** when you click elsewhere or press Run, and comes back if you leave the tool and return.
+- If your name is in a **different folder**, the other tools put their names in that folder too.
 - Changing an **option** (LUFS target, mode, codec, format, resolution…) brings back the suggested name, so the tag matches the new settings.
 - Choosing a new **input file** always starts a fresh suggested name.
 
@@ -155,7 +196,7 @@ When you pick an input file, the **Output File** box fills in a suggested name w
 ## 🚀 Quick Start (Windows)
 
 ### Option A — Download the portable EXE
-1. Go to **Releases** (right-hand side of this page) and download `ffmpeg_toolkit_v11-0-W.exe` from the **Assets** of the latest release.
+1. Go to **Releases** (right-hand side of this page) and download `ffmpeg_toolkit_v11-7-W.exe` from the **Assets** of the latest release.
 2. Put copies of `ffmpeg.exe` and `ffprobe.exe` in the same folder.
 3. Double-click the EXE — no installation needed.
 
@@ -163,13 +204,13 @@ When you pick an input file, the **Output File** box fills in a suggested name w
 
 ### Option B — Build the EXE yourself
 1. Download this repository (**Code → Download ZIP**) and extract it.
-2. Double-click `build.bat` and, when asked, enter the number shown next to `ffmpeg_toolkit_v11-0-W.py`.
-3. The finished `ffmpeg_toolkit_v11-0-W.exe` appears in the new `dist\` folder. Copy it, with `ffmpeg.exe` and `ffprobe.exe`, to any folder you like.
+2. Double-click `build.bat` and, when asked, enter the number shown next to `ffmpeg_toolkit_v11-7-W.py`.
+3. The finished `ffmpeg_toolkit_v11-7-W.exe` appears in the new `dist\` folder. Copy it, with `ffmpeg.exe` and `ffprobe.exe`, to any folder you like.
 
 ### Option C — Run from source
 ```bash
 pip install -r requirements.txt
-python ffmpeg_toolkit_v11-0-W.py
+python ffmpeg_toolkit_v11-7-W.py
 ```
 
 ---
@@ -189,7 +230,7 @@ Everything for Linux is in the **`TK LINUX PACKAGE`** folder.
    ./run.sh
    ```
 
-**Updating an existing Linux install:** copy the new `ffmpeg_toolkit_v11-0-L.py` into the folder — no reinstall needed. `run.sh` always starts the highest-numbered version, and the title bar shows which one is running (e.g. **11.0-L**).
+**Updating an existing Linux install:** copy the new `ffmpeg_toolkit_v11-5-L.py` into the folder — no reinstall needed. `run.sh` always starts the highest-numbered version, and the title bar shows which one is running (e.g. **11.5-L**).
 
 See [`TK LINUX PACKAGE/README.txt`](TK%20LINUX%20PACKAGE/README.txt) for troubleshooting, uninstalling and building an optional stand-alone Linux program.
 
@@ -199,7 +240,8 @@ See [`TK LINUX PACKAGE/README.txt`](TK%20LINUX%20PACKAGE/README.txt) for trouble
 
 ```
 FFmpeg-Toolkit/
-├── ffmpeg_toolkit_v11-0-W.py   # The app (Windows)
+├── ffmpeg_toolkit_v11-7-W.py   # The app (Windows)
+├── jj_about_coffee_ctk.py       # The "Buy us a coffee" card in Help > About (keep it beside the app)
 ├── build.bat                    # Builds the Windows EXE with PyInstaller
 ├── generate_ico.py              # Regenerates app_icon.ico during the build
 ├── icon_source.jpg              # Artwork for the icon
@@ -208,10 +250,10 @@ FFmpeg-Toolkit/
 ├── requirements.txt             # Python packages
 ├── LICENSE
 ├── README.md
-├── assets/                      # Source artwork for icons embedded in the code
+├── assets/                      # Source artwork for icons embedded in the code, and the coffee cup picture
 ├── screenshots/                 # Images used in this README
 └── TK LINUX PACKAGE/
-    ├── ffmpeg_toolkit_v11-0-L.py # The app (Linux)
+    ├── ffmpeg_toolkit_v11-5-L.py # The app (Linux)
     ├── install.sh               # One-time installer
     ├── run.sh                   # Launcher (always runs the newest version)
     ├── tk_app_icon.png          # Menu / desktop icon
@@ -249,6 +291,41 @@ GitHub: [github.com/SunflowerGUY](https://github.com/SunflowerGUY)
 ---
 
 ## 📝 Changelog
+
+**v11.7 (Windows)** — 9 December 2026
+- **Help > About with the coffee card built in** (the JJ About and Coffee component, `jj_about_coffee_ctk.py`): the About window keeps the app's logo, version, GitHub link, *Powered by FFmpeg* thanks and the welcome-screen tick box, and gains the "Buy us a coffee" card: the coffee cup (`cup-of-coffee.png`; clicking it opens the link too), the support words and the PayPal link. The separate **Support FFmpeg Toolkit ☕** window and its menu line are gone; the menu reads **About FFmpeg Toolkit ☕…**. The cup is packed into the EXE (`build.bat` and the spec add `cup-of-coffee.png`); from source it's read from `assets/`, and a missing cup is simply left out.
+
+**v11.6 (Windows)** — 9 December 2026
+- **One global Files bar** (`_build_global_files_bar`) above every tool, replacing the Input File / Output File boxes each tool had. Each tool registers with the bar as it's built (`_register_files_tool`): *file* tools (Input + Output File), *input* (Inspect File: Input File only) and *folder* (the two batch tools). Settings hides the bar.
+- **Output names per tool**: the Output File is regenerated for the tool you switch to. A typed or browsed name is kept while you stay on the tool and put back when you return. An output in a different folder from the suggested name sets that folder for every tool's name, for that input file. Custom Command now suggests `<name> [custom].<ext>`.
+- **Loaded once per tool**: a tool loads a new input file (probe, preview, tracks) when it's shown, not every tool at once. Returning to a tool that already has the file loaded keeps its state (trim points, preview). A probe that finishes after you've moved to another tool no longer changes the Output File.
+- **Batch tools: Source Folder and Output Folder** in the bar. The source starts as the input file's folder (scanned straight away; Enter rescans); the Output Folder defaults to the `PRORES` / `CONVERTED` subfolder and can be changed for each tool. Their old Source Folder boxes are gone (the cards left are now **Options**).
+- The bar's Browse buttons are greyed out while a job runs (drops were already refused).
+
+**v11.5 (Windows) / v11.5-L (Linux)** — 14 November 2026 (from Little Freddy 2.6)
+- **Keep the PC quick while converting** (Settings > Preferences, ticked by default, saved straight away). Every FFmpeg job (`_exec_ffmpeg_command`, ProRes Export and the batch converter) runs at below-normal priority (`nice -n 10` on Linux) and with FFmpeg's own thread options set to 60% of the PC's threads, rounded up, never fewer than 2 (`ffmpeg_threads`, `cap_threads`, `quick_pc`): `-threads` before each input, `-filter_threads`, `-filter_complex_threads`, `-threads` for the encoder, and for x265 `pools=` instead (`-threads` would raise x265's frame threads and can cost a little quality). The log shows the command as it really ran.
+  - **Measured in Little Freddy** (i7-12700F, 20 threads, x264 medium): a heavy job (colour, Shadows, denoise) ran at full speed down to 10 threads; a plain 720p one at 82% on 12. Other programs ran about 56-63% slower while it worked, against 75-80% with no limit. A real 2-hour film took 4% longer.
+
+**v11.4 (Windows) / v11.4-L (Linux)** — 21 October 2026 (from Little Freddy 2.0)
+- **Basic Video Editor: colour sliders cover the useful range** (Adrian: Brightness went to 100 but the useful range is about 10, so the useful part was cramped): Gamma R/G/B -60 to +60 (were -50 to +100), Brightness, Contrast, Saturation, Deep blacks and Low mids -30 to +30 (were -100 to +100). The sliders are 136 px wide, so a step is now about 2.3 px (was 0.7). A step does what it did (`_colour_settings()` and the Shadows maths are unchanged). Saturation no longer reaches black and white (the ℹ️ help's "-100 Saturation gives black and white" replaced).
+
+**v11.3 (Windows) / v11.3-L (Linux)** — 20 October 2026 (from Little Freddy 2.0)
+- **HDR to SDR**: an HDR video (`color_transfer` smpte2084 or arib-std-b67) is converted to Rec.709 first in the Proxy Creator, the Video Scaler (H.264; H.265 keeps the HDR and its mastering data), the Basic Video Editor (save, preview and the Contrast pivot), Still Frame (save and preview) and the Clip & Track Editor's Save Current Frame and preview: `zscale` to linear light, BT.2020 to BT.709, `tonemap=hable:desat=0` (measured against VLC on Mamma Mia in Little Freddy: within a few levels; mobius was far too bright), back to BT.709, then `sidedata=mode=delete` for the mastering-display and content-light-level data (left in, a player or TV can take the new SDR file for HDR). The file is tagged `-color_primaries/-color_trc/-colorspace bt709`. Needs `zscale` and `tonemap` in the FFmpeg build (the log says if they're missing).
+- **Colour formula not stated** (20 of 73 films in a collection scan, all HD): players assume BT.709 for HD and BT.601 for SD, but FFmpeg's converter assumed BT.601 for everything, so the Basic Video Editor's preview, Scopes and Gamma sliders, and still frames, showed SD colours on HD films (bars test: 4.9 levels out on average, up to 33; now 0.5). The missing labels are stated first (`setparams`, before the first `scale`, where FFmpeg converts) and the new file is labelled. The Basic Video Editor's preview now comes from FFmpeg as RGB (BMP), no wider than 1280, instead of a JPEG, whose colours are always read back as BT.601.
+- **JPEG stills**: FFmpeg wrote the video's own YCbCr values into JPEGs, which every viewer reads as BT.601; Still Frame and Save Current Frame now convert to BT.601 full range, 4:4:4 (`scale=out_color_matrix=bt601:out_range=pc,format=yuvj444p`): 0.7 levels from a true BT.709 reading (was 4.8).
+- **SD made HD** (Video Scaler, Basic Video Editor, taller than 576): `colorspace=all=bt709:iall=<smpte170m|bt470bg>:fast=1` after the resize; `fast=1` converts the colour formula only, as SD-to-HD conversion normally does (the full conversion clipped strong colours). The Proxy Creator, which always tags Rec.709, converts SD at any size. NTSC bars to 720p: within 1.4 levels.
+- **Full range** (yuvj, `color_range` pc: phones, screen recordings): `scale=in_range=pc:out_range=tv` first, so Contrast and the Shadows act on the right scale; within 0.5 levels.
+- **Log notes**: each save's log starts with what was done to the colours, and warns about Dolby Vision profile 5 (its colours can't be converted here). Interlaced video is not detected yet (Little Freddy does).
+
+**v11.2 (Windows) / v11.2-L (Linux)** — 20 October 2026 (from Little Freddy 2.0)
+- **Basic Video Editor: Shadows** (Deep blacks, Low mids, -100 to +100) in a new panel under Basics, with an ⓘ. Each slider adds a smooth bump to the luma curve in its band (Deep blacks 0-25%, `t(1-t)^3`, strongest about 6% up; Low mids 25-50%, `sin²`), zero at the band's top edge so there are no corners; black and white stay put, and each slider's full strength stays 10% short of where a shade could overtake a lighter one. It runs in the same `lutyuv` as Contrast (one LUT, after the contrast curve), and the preview applies the same formula (checked against FFmpeg on every 8-bit level: within 1 level). Reset clears them, and the output name's `colour` tag includes them.
+- Basic Video Editor: **Colour preview made exact**: the preview no longer converts the picture to YCbCr and back for Contrast, Brightness, Saturation and Shadows (that round trip moved pixels by a level or two even where nothing changed, so the scopes misread: a Deep blacks lift showed "Darkest" going down). A change of brightness now adds the same amount to red, green and blue, as it does when FFmpeg changes the luma, and Saturation is a blend away from the grey of the same brightness. Checked on a frame of Death on the Nile: lifts no longer darken any pixel (41,055 did at Brightness +1, 77,686 at Deep blacks +58), and pixels the settings don't touch stay exactly as they were. **Brightness** also previewed about 15% too weak: FFmpeg's `eq` adds it in TV-range steps (256/219 as strong on screen); the preview now matches (+10: FFmpeg +14.7 levels, preview +15.0; it was +13.0).
+
+**v11.1 (Windows) / v11.1-L (Linux)** — 20 October 2026 (from Little Freddy 2.0)
+- **Full speed on Windows 11** (`full_speed()`): with the app's window behind another, Windows treated the hidden FFmpeg as background work (power throttling / EcoQoS) and kept it on the efficiency cores of Intel 12th gen and later (on an i7-12700F: 4 of 20 threads busy, about 4x slower). Each FFmpeg job now tells Windows not to (`SetProcessInformation`, ProcessPowerThrottling, execution speed off): the tools that run through `_exec_ffmpeg_command`, Batch ProRes and Batch Audio. Nothing changes on Linux.
+- **Audio Accessibility, AAC by channels**: `-b:a:N` per output track by the channels it will have (2 after Stereo Downmix): mono 128k, stereo 256k, up to 5.1 448k, 7.1 512k (it was a flat 256k). The report's Output Codec line gives the rates, e.g. `AAC (Server Storage) (AAC 448 / 256 kb/s)`.
+- **Audio Accessibility, covers and attachments in MKV**: copying every video stream (`-map 0:v`) turned an MP4's cover picture into a second video track in an MKV. MKV saves now map only the main picture, copy the cover out to a temporary picture and attach it (`-attach … filename=cover.jpg mimetype=image/jpeg`, the way Kodi, Plex and MKVToolNix expect), and keep MKV attachments with `-map 0:t?` (subtitle fonts were being dropped). MP4 and MOV saves keep the cover as their own cover picture, as before; attachments (fonts) can't go into MP4/MOV, and the report now says so on a new *Cover art and attachments* line. Temporary cover pictures are removed when the app closes.
+- **Dialogs in front of the Scopes window**: the Basic Video Editor's Scopes window was set to stay on top of everything (`-topmost`), so Help windows, messages and file dialogs opened behind it. It now only stays above the Toolkit's own window (`transient`), and each dialog lifts itself again a moment after it appears (`_bring_to_front()`).
 
 **v11.0 (Windows) / v11.0-L (Linux)** — 19 October 2026 (changes carried over from Little Freddy 2.0)
 - **NVIDIA GPU encoding**: Proxy Creator, Video Scaler and Basic Video Editor gain the Codec choices **H.264 (NVIDIA GPU)** / **H.265 (NVIDIA GPU)** (`h264_nvenc` / `hevc_nvenc` with `-rc vbr -cq <CRF> -b:v 0` and a matching `-preset p1`–`p7`). A tiny test encode at startup (and when the FFmpeg location changes in Settings) checks whether they work; they only appear when they do. If they stop working, a menu set to one goes back to the same format on the CPU.

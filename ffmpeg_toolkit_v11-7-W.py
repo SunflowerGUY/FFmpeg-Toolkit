@@ -18,7 +18,8 @@ import webbrowser
 import tkinter as tk
 import customtkinter as ctk
 from tkinter import filedialog, messagebox, Menu, ttk
-from PIL import Image as PilImage, ImageDraw, ImageTk
+from PIL import Image as PilImage, ImageChops, ImageDraw, ImageTk
+import jj_about_coffee_ctk as about
 
 # Drag and drop (a file dropped on an input box opens it) needs the tkinterdnd2
 # add-on; without it the Toolkit works as before, just without drops.
@@ -28,8 +29,8 @@ except ImportError:
     TkinterDnD = DND_FILES = None
 
 
-APP_VERSION = "11.0-L"
-BUILD_DATE = "19 October 2026"
+APP_VERSION = "11.7.W"
+BUILD_DATE = "9 December 2026"
 
 # ---------------------------------------------------------------- dashboard look
 # Palette from JJ's Battery Health Analyser (ui_theme.py), so the apps match.
@@ -68,7 +69,7 @@ TRIM_DARK = "#04592a"     # the Clear button, and the trim bar before a video is
 TRIM_CUT = "#ffdd00"      # the parts being cut away, on the trim bar: yellow with
 TRIM_STRIPE = "#000000"   # black hazard stripes
 TRIM_TEXT = "#0b2a06"     # dark text on the bright green
-# UI_FONT, MONO_FONT and TEXT_EDITOR_NAME are set per platform below.
+UI_FONT = "Segoe UI" if sys.platform == "win32" else None
 
 
 def apply_dashboard_theme():
@@ -206,6 +207,88 @@ if sys.platform == "win32":
         "startupinfo": _startupinfo,
         "creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000),
     }
+
+
+def full_speed(proc):
+    """Windows 11 can treat a hidden FFmpeg as background work ("power
+    throttling" / EcoQoS) and keep it on the slow efficiency cores of
+    chips like Intel's 12th gen and later, leaving the fast cores idle:
+    with the app's window behind another, a job on an i7-12700F used 4 of
+    its 20 threads. This tells Windows not to (ControlMask = execution
+    speed, StateMask = off). Does nothing elsewhere, or if Windows refuses.
+    Returns True when Windows accepted it (None where it doesn't apply).
+    (From Little Freddy 2.0.)"""
+    if sys.platform != "win32" or proc is None:
+        return None
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        class PowerThrottlingState(ctypes.Structure):
+            _fields_ = [("Version", wintypes.ULONG), ("ControlMask", wintypes.ULONG),
+                        ("StateMask", wintypes.ULONG)]
+
+        kernel32 = ctypes.windll.kernel32
+        kernel32.SetProcessInformation.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p,
+                                                   wintypes.DWORD]
+        state = PowerThrottlingState(1, 0x1, 0x0)  # PROCESS_POWER_THROTTLING_EXECUTION_SPEED, off
+        return bool(kernel32.SetProcessInformation(wintypes.HANDLE(int(proc._handle)), 4,  # ProcessPowerThrottling
+                                                   ctypes.byref(state), ctypes.sizeof(state)))
+    except Exception:
+        return False
+
+
+def ffmpeg_threads():
+    """How many threads FFmpeg may use while "Keep the PC quick" is ticked: 60% of
+    the PC's, rounded up, never fewer than 2 (a 2-thread PC keeps both). 20 -> 12,
+    16 -> 10, 8 -> 5, 4 -> 3. (From Little Freddy 2.6, 14 Nov 2026: measured on an
+    i7-12700F, a heavy x264 job ran at full speed down to 10 threads, a plain 720p
+    one at 82% on 12, and other programs were about 56-63% slower while it ran,
+    against 75-80% with no limit.)"""
+    total = os.cpu_count() or 2
+    return total if total <= 2 else max(2, math.ceil(total * 0.6))
+
+
+def cap_threads(cmd, n):
+    """cmd with FFmpeg's thread options set to n, so it uses about n threads in all:
+    reading each input (-threads before every -i), the filters (-filter_threads,
+    -filter_complex_threads) and the encoder (-threads after the last input; for
+    x265, its thread pool, pools=n: -threads would set its frame threads instead,
+    which can cost a little quality). (From Little Freddy 2.6.)"""
+    n = str(n)
+    out = [cmd[0], "-filter_threads", n, "-filter_complex_threads", n]
+    last_input = None
+    i = 1
+    while i < len(cmd):
+        if cmd[i] == "-i" and i + 1 < len(cmd):
+            out += ["-threads", n, "-i", cmd[i + 1]]
+            last_input = len(out)
+            i += 2
+            continue
+        out.append(cmd[i])
+        i += 1
+    if last_input is None:
+        return list(cmd)
+    if "libx265" not in out:
+        return out[:last_input] + ["-threads", n] + out[last_input:]
+    if "-x265-params" in out:
+        p = out.index("-x265-params") + 1
+        out[p] = f"{out[p]}:pools={n}" if out[p] else f"pools={n}"
+        return out
+    return out[:last_input] + ["-x265-params", f"pools={n}"] + out[last_input:]
+
+
+def quick_pc(cmd, kwargs, on):
+    """With Keep the PC quick (Settings) on: cmd with the thread cap, run at below
+    normal priority (nice on Linux), so other programs stay quicker. Returns (cmd, kwargs)."""
+    if not on or not isinstance(cmd, (list, tuple)) or not cmd:
+        return cmd, kwargs
+    cmd, kwargs = cap_threads(list(cmd), ffmpeg_threads()), dict(kwargs)
+    if sys.platform == "win32":
+        kwargs["creationflags"] = kwargs.get("creationflags", 0) | 0x00004000  # BELOW_NORMAL
+    elif shutil.which("nice"):
+        cmd = ["nice", "-n", "10", *cmd]
+    return cmd, kwargs
 
 # ffplay needs its own SDL window to actually be visible (unlike the hidden
 # background ffmpeg calls above). CREATE_NO_WINDOW alone only suppresses the
@@ -594,19 +677,19 @@ FFMPEG_BINARY_NAME = "ffmpeg.exe" if sys.platform == "win32" else "ffmpeg"
 FFPROBE_BINARY_NAME = "ffprobe.exe" if sys.platform == "win32" else "ffprobe"
 FFPLAY_BINARY_NAME = "ffplay.exe" if sys.platform == "win32" else "ffplay"
 EASTER_EGG_VIDEO = "Ffffreddy.mp4"  # loose file shipped next to the app
-# Help > Support and the coffee link in Help > About (from coffee_support.py).
-DONATE_URL = "https://paypal.me/jellyjazzsoftware"
-COFFEE = "#f57c00"      # the orange coffee link, and links when hovered
+# 11.7: the "Buy us a coffee" card in Help > About is the JJ About and Coffee
+# component (jj_about_coffee_ctk.py, beside this script).
+COFFEE = "#f57c00"      # links turn this orange when hovered
 
-# Fonts and the log viewer's name differ by platform: Consolas / Segoe UI and
-# Notepad only exist on Windows, and Tk silently swaps a missing font for a
-# proportional one (which breaks the column-aligned log output).
-if sys.platform == "win32":
-    MONO_FONT, UI_FONT, TEXT_EDITOR_NAME = "Consolas", "Segoe UI", "Notepad"
-elif sys.platform == "darwin":
-    MONO_FONT, UI_FONT, TEXT_EDITOR_NAME = "Menlo", "Helvetica Neue", "TextEdit"
-else:
-    MONO_FONT, UI_FONT, TEXT_EDITOR_NAME = "DejaVu Sans Mono", "DejaVu Sans", "Text Editor"
+
+def coffee_cup_path():
+    """cup-of-coffee.png: packed into the EXE, or (from the script) in the
+    ARTWORK folder here, or the assets folder in the GitHub copy."""
+    for folder in ("ARTWORK", "assets"):
+        path = about.resource_path("cup-of-coffee.png", dev_folder=folder)
+        if os.path.isfile(path):
+            return path
+    return None
 
 VIDEO_FILTERS = [
     ("Video files", "*.mp4 *.mov *.mkv *.avi *.mxf *.m4v *.wmv"),
@@ -831,7 +914,7 @@ class CTkToolTip:
             background=TIP_BG, foreground=TIP_TEXT,
             relief="flat", borderwidth=0, highlightthickness=1,
             highlightbackground=TIP_BORDER, highlightcolor=TIP_BORDER,
-            font=(UI_FONT, 9), padx=8, pady=4,
+            font=("Segoe UI", 9), padx=8, pady=4,
         )
         label.pack()
 
@@ -855,6 +938,7 @@ class FFmpegToolkit(ctk.CTk, *((TkinterDnD.DnDWrapper,) if TkinterDnD else ())):
         # Linux taskbars label the window by its WM_CLASS, which Tk otherwise
         # sets to "Tk". Tk turns this into "Ffmpeg-toolkit", which the desktop
         # matches to install.sh's ffmpeg-toolkit.desktop for the name and icon.
+        # Windows ignores it (the taskbar uses the title); kept to match -L.
         super().__init__(className="ffmpeg-toolkit")
         self._dnd_ok = False
         if TkinterDnD is not None:
@@ -875,18 +959,8 @@ class FFmpegToolkit(ctk.CTk, *((TkinterDnD.DnDWrapper,) if TkinterDnD else ())):
                 icon_path = pathlib.Path(sys.executable).parent / "app_icon.ico"
         else:
             icon_path = pathlib.Path(__file__).parent / "app_icon.ico"
-        if sys.platform == "win32":
-            if icon_path.exists():
-                self._use_icon_for_all_windows(str(icon_path))
-        else:
-            # Tk on Linux/macOS can't read .ico files (iconbitmap raises), so
-            # use the built-in logo image as the window icon instead.
-            try:
-                logo = PilImage.open(io.BytesIO(base64.b64decode(ICON_SOURCE_JPG_B64)))
-                self._window_icon = ImageTk.PhotoImage(logo.resize((128, 128)))
-                self.iconphoto(True, self._window_icon)
-            except Exception:
-                pass
+        if icon_path.exists():
+            self._use_icon_for_all_windows(str(icon_path))
 
         # Big enough for the Basic Video Editor (preview, crop keys and colour
         # sliders side by side) and a few lines of log, but never taller than the
@@ -967,6 +1041,7 @@ class FFmpegToolkit(ctk.CTk, *((TkinterDnD.DnDWrapper,) if TkinterDnD else ())):
         self._ffprobe_path = self._resolve_ffprobe_path()
         self._ffplay_path = self._resolve_ffplay_path()
         self._active_process = None
+        self._temp_covers = set()  # cover pictures copied out for MKV saves (removed at close)
         self._trim_play_process = None
         self._trim_play_window_title = None
         self._trim_play_hwnd = None
@@ -1118,6 +1193,11 @@ class FFmpegToolkit(ctk.CTk, *((TkinterDnD.DnDWrapper,) if TkinterDnD else ())):
                     pass
         self._stop_trim_playback()
         self._close_scopes()
+        for path in list(getattr(self, "_temp_covers", ())):
+            try:
+                os.remove(path)
+            except OSError:
+                pass
         try:
             self.after_cancel(self._pump_job)
         except (AttributeError, tk.TclError):
@@ -1498,7 +1578,7 @@ class FFmpegToolkit(ctk.CTk, *((TkinterDnD.DnDWrapper,) if TkinterDnD else ())):
         ).pack(padx=25, pady=(0, 20), fill="x")
 
         dialog.transient(self)
-        dialog.after(10, dialog.lift)
+        dialog.after(10, lambda: self._bring_to_front(dialog))
         dialog.grab_set()
 
     def _refresh_settings_ffmpeg_display(self):
@@ -1546,6 +1626,8 @@ class FFmpegToolkit(ctk.CTk, *((TkinterDnD.DnDWrapper,) if TkinterDnD else ())):
 
     def _set_operation_running(self, running):
         self._operation_running = running
+        for button in getattr(self, "_files_buttons", ()):
+            button.configure(state="disabled" if running else "normal")
         if running:
             for btn in self._nav_buttons.values():
                 btn.configure(state="disabled")
@@ -1667,6 +1749,7 @@ class FFmpegToolkit(ctk.CTk, *((TkinterDnD.DnDWrapper,) if TkinterDnD else ())):
             "ffmpeg_path": "",
             "ffprobe_path": "",
             "ffmpeg_declined_paths": [],
+            "keep_pc_quick": True,  # 11.5: low priority and the thread cap while FFmpeg works
         }
         if os.path.isfile(self._settings_path):
             try:
@@ -1727,25 +1810,14 @@ class FFmpegToolkit(ctk.CTk, *((TkinterDnD.DnDWrapper,) if TkinterDnD else ())):
             )
             btn.pack(side="left", padx=(0, 2))
 
-            def reset_highlight(_event=None):
-                try:
-                    btn.configure(fg_color="transparent")
-                except tk.TclError:
-                    pass  # the window was closed while the menu was open
-
-            # On Linux tk_popup returns while the menu is still open, so the
-            # highlight is cleared when the menu actually disappears.
-            menu.bind("<Unmap>", reset_highlight, add="+")
-
             def open_menu(_event=None):
                 btn.configure(fg_color=CARD_2)
                 try:
                     menu.tk_popup(btn.winfo_rootx(), btn.winfo_rooty() + btn.winfo_height() + 2)
                     menu.grab_release()
+                    btn.configure(fg_color="transparent")
                 except tk.TclError:
                     pass  # the window was closed while the menu was open
-                if sys.platform == "win32":
-                    reset_highlight()
                 return "break"
 
             btn.configure(command=open_menu)
@@ -1774,10 +1846,9 @@ class FFmpegToolkit(ctk.CTk, *((TkinterDnD.DnDWrapper,) if TkinterDnD else ())):
         add_menu("Operations", operations_menu, "o")
 
         help_menu = self._dark_menu()
-        help_menu.add_command(label="About FFmpeg Toolkit", underline=0,
+        # 11.7: About and the coffee support are one window (JJ About and Coffee).
+        help_menu.add_command(label="About FFmpeg Toolkit  ☕…", underline=0,
                               command=lambda: self.after(10, self._show_about_dialog))
-        help_menu.add_command(label="Support FFmpeg Toolkit ☕…", underline=0,
-                              command=lambda: self.after(10, self._show_support_dialog))
         add_menu("Help", help_menu, "h")
 
     def _build_ui(self):
@@ -1825,14 +1896,20 @@ class FFmpegToolkit(ctk.CTk, *((TkinterDnD.DnDWrapper,) if TkinterDnD else ())):
         self._panels = {}
         self._nav_buttons = {}
 
+        # 11.6: one Files bar above every tool, instead of a pair of boxes per tool.
+        self._build_global_files_bar(self._content_panel)
+
         def _build_panel(name, build_fn):
             frame = ctk.CTkFrame(self._content_panel, fg_color="transparent")
+            self._building_panel = name  # tools register with the Files bar under this name
             build_fn(frame)
+            self._building_panel = None
             self._panels[name] = frame
 
         def _show_panel(name):
             for panel in self._panels.values():
                 panel.pack_forget()
+            self._switch_files_bar(name)  # before the panel, so the bar packs above it
             self._panels[name].pack(fill="both", expand=True)
             self._restore_empty_help(self._panels[name])
             for btn_name, btn in self._nav_buttons.items():
@@ -2045,6 +2122,16 @@ class FFmpegToolkit(ctk.CTk, *((TkinterDnD.DnDWrapper,) if TkinterDnD else ())):
             font=ctk.CTkFont(size=11, weight="bold"),
             text_color=FAINT
         ).pack(pady=(2, 0))
+
+        lbl_github = ctk.CTkLabel(
+            inner,
+            text="github.com/SunflowerGUY",
+            font=ctk.CTkFont(size=11, underline=True),
+            text_color=LINK,
+            cursor="hand2"
+        )
+        lbl_github.pack(pady=(2, 0))
+        lbl_github.bind("<Button-1>", lambda _e: webbrowser.open("https://github.com/SunflowerGUY"))
 
         # Acknowledgement: this app is a front end -- FFmpeg does the real work.
         powered = ctk.CTkFrame(inner, fg_color="transparent")
@@ -2275,7 +2362,7 @@ class FFmpegToolkit(ctk.CTk, *((TkinterDnD.DnDWrapper,) if TkinterDnD else ())):
         dialog.deiconify()
 
         dialog.transient(self)
-        dialog.after(10, dialog.lift)
+        dialog.after(10, lambda: self._bring_to_front(dialog))
         dialog.grab_set()
 
     def _open_small_dialog(self, title):
@@ -2299,7 +2386,7 @@ class FFmpegToolkit(ctk.CTk, *((TkinterDnD.DnDWrapper,) if TkinterDnD else ())):
         dialog.bind("<Escape>", lambda _e: dialog.destroy())
         dialog.bind("<Return>", lambda _e: dialog.destroy())
         dialog.transient(self)
-        dialog.after(10, dialog.lift)
+        dialog.after(10, lambda: self._bring_to_front(dialog))
         dialog.after(20, close_button.focus_set)
         dialog.grab_set()
 
@@ -2313,6 +2400,31 @@ class FFmpegToolkit(ctk.CTk, *((TkinterDnD.DnDWrapper,) if TkinterDnD else ())):
         link.bind("<Enter>", lambda _e: link.configure(text_color=COFFEE))
         link.bind("<Leave>", lambda _e: link.configure(text_color=color))
         return link
+
+    @staticmethod
+    def _bring_to_front(window):
+        """Lift a dialog in front of the Scopes window. Windows can put a
+        floating window back on top of a new dialog as it settles, so it's
+        lifted again a moment later too. (From Little Freddy 2.0.)"""
+        def again():
+            # CustomTkinter hides each new window for a moment to recolour its title
+            # bar; when two of those overlap it can leave the window hidden for good
+            # (seen about 1 time in 2 in a test). Everything shown through here is
+            # meant to be on screen, so show it again if so, then lift it.
+            try:
+                if window.winfo_exists():
+                    if window.state() == "withdrawn":
+                        window.deiconify()
+                    window.lift()
+            except tk.TclError:
+                pass
+
+        try:
+            if window.winfo_exists():
+                window.lift()
+                window.after(250, again)
+        except tk.TclError:
+            pass
 
     def _show_about_dialog(self):
         """Help > About: a compact version of the welcome screen."""
@@ -2346,10 +2458,9 @@ class FFmpegToolkit(ctk.CTk, *((TkinterDnD.DnDWrapper,) if TkinterDnD else ())):
         self._make_link(
             links, "github.com/SunflowerGUY", "https://github.com/SunflowerGUY"
         ).pack(anchor="w")
-        self._make_link(
-            links, "☕  Enjoying it? Buy us a coffee", DONATE_URL,
-            size=12, color=COFFEE, bold=True,
-        ).pack(anchor="w", pady=(4, 0))
+
+        about.add_coffee_card(body, "FFmpeg Toolkit", cup=coffee_cup_path(),
+                              wraplength=300).pack(fill="x", pady=(14, 0))
 
         ctk.CTkFrame(body, height=1, fg_color=BORDER).pack(fill="x", pady=14)
 
@@ -2390,37 +2501,6 @@ class FFmpegToolkit(ctk.CTk, *((TkinterDnD.DnDWrapper,) if TkinterDnD else ())):
         close.pack(side="right")
 
         dialog._logo = self._app_logo_image  # keep the image alive with the dialog
-        self._finish_small_dialog(dialog, close)
-
-    def _show_support_dialog(self):
-        """Help > Support: a friendly, no-pressure invitation to donate
-        (from coffee_support.py, restyled for the dashboard look)."""
-        dialog, body = self._open_small_dialog("Support FFmpeg Toolkit")
-
-        ctk.CTkLabel(
-            body, text="☕  Buy us a coffee", text_color="#ffffff",
-            font=ctk.CTkFont(size=20, weight="bold"),
-        ).pack(anchor="w")
-        ctk.CTkLabel(
-            body,
-            text="FFmpeg Toolkit is free and open source, brought to you by JELLY JAZZ.\n\n"
-                 "If it's useful to you, you can buy us a coffee - any amount, any time, "
-                 "entirely optional. It helps keep the music and the app going.",
-            wraplength=420, justify="left",
-        ).pack(anchor="w", pady=(10, 14))
-        ctk.CTkLabel(
-            body, text="Click the link to open our PayPal page:", text_color=MUTED,
-        ).pack(anchor="w")
-        self._make_link(
-            body, DONATE_URL.replace("https://", ""), DONATE_URL, size=16, bold=True,
-        ).pack(anchor="w", pady=(2, 0))
-        ctk.CTkLabel(
-            body, text="(opens in your web browser)", text_color=MUTED,
-            font=ctk.CTkFont(size=11),
-        ).pack(anchor="w", pady=(2, 0))
-
-        close = ctk.CTkButton(body, text="Close", width=90, command=dialog.destroy)
-        close.pack(anchor="e", pady=(18, 0))
         self._finish_small_dialog(dialog, close)
 
     def _embed_help_icon(self, log_box, index="1.0", size=16):
@@ -2525,6 +2605,297 @@ class FFmpegToolkit(ctk.CTk, *((TkinterDnD.DnDWrapper,) if TkinterDnD else ())):
             widget.dnd_bind("<<DropLeave>>", leave)
             widget.dnd_bind("<<Drop>>", drop)
 
+    # ---- 11.6: the global Files bar ------------------------------------------
+    # One Input File / Output File pair above every tool. Each tool registers
+    # with the bar as it is built (see _register_files_tool):
+    #   "file"   -- Input File + Output File; the output is re-named for each
+    #               tool as you switch to it (a name you type or browse to stays
+    #               while you stay on that tool, and its folder is kept for the
+    #               next tool's name, for the same input file)
+    #   "input"  -- Input File only (Inspect File)
+    #   "folder" -- the two batch tools: the bar becomes Source Folder + Output
+    #               Folder. The source starts as the input file's folder; the
+    #               output defaults to the tool's subfolder (PRORES, CONVERTED).
+    # Tools without a registration (Settings) hide the bar.
+
+    def _build_global_files_bar(self, parent):
+        self._file_tools = {}
+        self._active_files_tool = None
+        self._building_panel = None
+        self._files_buttons = []
+        self._files_input_seen = ""
+        # A folder the user chose for the output (by browsing or typing), kept
+        # for every tool's name while the input file stays the same.
+        self._out_dir_choice = {"input": None, "dir": None}
+
+        card, body = dashboard_card(parent)
+        self._files_card = card
+        self._files_title = ctk.CTkLabel(body, text="Files", font=ctk.CTkFont(size=14, weight="bold"),
+                                         anchor="w")
+        self._files_title.pack(fill="x", pady=(0, 6))
+
+        def make_row(holder, label, placeholder, command):
+            row = ctk.CTkFrame(holder, fg_color="transparent")
+            row.pack(fill="x", pady=(0, 5))
+            ctk.CTkLabel(row, text=label, width=100, anchor="w").pack(side="left", padx=(0, 5))
+            entry = ctk.CTkEntry(row, placeholder_text=placeholder)
+            entry.pack(side="left", fill="x", expand=True, padx=(0, 5))
+            button = ctk.CTkButton(row, text="Browse", width=80, command=command)
+            button.pack(side="left")
+            self._files_buttons.append(button)
+            return row, entry
+
+        self._file_rows = ctk.CTkFrame(body, fg_color="transparent")
+        self._file_input_row, self._global_input = make_row(
+            self._file_rows, "Input File:", "Select or drop an input file...", self._browse_global_input)
+        self._file_output_row, self._global_output = make_row(
+            self._file_rows, "Output File:", "Auto-generated or browse...", self._browse_global_output)
+
+        self._folder_rows = ctk.CTkFrame(body, fg_color="transparent")
+        _row, self._global_folder = make_row(
+            self._folder_rows, "Source Folder:", "Browse -- scans automatically...",
+            self._browse_global_folder)
+        _row, self._global_out_folder = make_row(
+            self._folder_rows, "Output Folder:", "Defaults to a subfolder of the source folder",
+            self._browse_global_out_folder)
+
+        self._global_input.bind("<FocusOut>", self._global_input_changed)
+        self._global_input.bind("<Return>", self._global_input_changed)
+        self._global_output.bind("<FocusOut>", lambda _e: self._note_output_folder())
+        self._global_folder.bind("<FocusOut>", lambda _e: self._global_folder_changed())
+        self._global_folder.bind("<Return>", lambda _e: self._global_folder_changed(force=True))
+        self._global_out_folder.bind("<FocusOut>", lambda _e: self._note_out_folder_choice())
+
+        self._make_drop_target(self._global_input, self._set_global_input)
+        self._make_drop_target(self._global_folder, self._set_global_folder, folder=True)
+
+        def dropped_out_folder(path):
+            self._set_entry(self._global_out_folder, path)
+            self._note_out_folder_choice()
+
+        self._make_drop_target(self._global_out_folder, dropped_out_folder, folder=True)
+
+    @staticmethod
+    def _set_entry(entry, text):
+        entry.delete(0, "end")
+        entry.insert(0, text)
+
+    def _register_files_tool(self, kind, **details):
+        """Called by a tool's builder: how the panel being built uses the Files
+        bar. Returns the tool's record (shared with the bar)."""
+        tool = {"kind": kind, **details}
+        if kind == "file":
+            tool.setdefault("callbacks", [])
+            tool["auto"] = {"input": None, "name": None}
+            tool["left_output"] = None
+        elif kind == "folder":
+            tool["scanned"] = None
+            tool["out_choice"] = {"src": None, "dir": None}
+        if self._building_panel:
+            self._file_tools[self._building_panel] = tool
+        return tool
+
+    def _files_tool(self):
+        return self._file_tools.get(self._active_files_tool)
+
+    def _switch_files_bar(self, name):
+        """Show the bar the way panel `name` uses it (or hide it)."""
+        old = self._files_tool()
+        if old is not None and old["kind"] == "file":
+            self._note_output_folder()
+            old["left_output"] = self._global_output.get().strip()
+        elif old is not None and old["kind"] == "folder":
+            self._note_out_folder_choice()
+
+        self._active_files_tool = name
+        tool = self._files_tool()
+        if tool is None:
+            self._files_card.pack_forget()
+            return
+        if not self._files_card.winfo_manager():
+            self._files_card.pack(fill="x", pady=(0, 10))
+
+        if tool["kind"] == "folder":
+            self._files_title.configure(text="Folders")
+            self._file_rows.pack_forget()
+            self._folder_rows.pack(fill="x")
+            if not self._global_folder.get().strip():
+                folder = os.path.dirname(self._global_input.get().strip())
+                if folder and os.path.isdir(folder):
+                    self._set_entry(self._global_folder, os.path.normpath(folder))
+            self._global_folder_changed()
+            return
+
+        self._files_title.configure(text="Files")
+        self._folder_rows.pack_forget()
+        self._file_rows.pack(fill="x")
+        if tool["kind"] == "file":
+            if not self._file_output_row.winfo_manager():
+                self._file_output_row.pack(fill="x", pady=(0, 5))
+            self._sync_file_tool(tool, from_switch=True)
+        else:
+            self._file_output_row.pack_forget()
+
+    # -- file mode
+
+    def _place_output(self, path, input_path):
+        """A tool's generated output name, moved into the folder the user chose
+        for this input file (if they chose one)."""
+        choice = self._out_dir_choice
+        if path and choice["dir"] and choice["input"] == input_path:
+            return os.path.join(choice["dir"], os.path.basename(path))
+        return path
+
+    def _sync_file_tool(self, tool, keep_custom=True, from_switch=False):
+        """Fill the Output File for `tool` and tell it about a new input file.
+        Remembers the last generated name, so a name the user has typed or
+        browsed to survives the Input box losing focus and pressing Run (only
+        its extension may change). A new input file, or a changed option such
+        as the LUFS target (keep_custom=False), re-asserts the generated name."""
+        input_path = self._global_input.get().strip()
+        if not input_path:
+            return
+        output = self._global_output
+        state = tool["auto"]
+        same_input = input_path == state["input"]
+        new_path = self._place_output(tool["namer"](input_path), input_path)
+        if from_switch:
+            # Put back what this tool's Output box held when it was last shown.
+            output.delete(0, "end")
+            if same_input and tool["left_output"]:
+                output.insert(0, tool["left_output"])
+        current = output.get().strip()
+        user_edited = bool(current) and current != state["name"]
+        if not keep_custom or not same_input or not user_edited:
+            self._set_entry(output, new_path)
+        else:
+            current_base, current_ext = os.path.splitext(current)
+            new_ext = os.path.splitext(new_path)[1]
+            if current_ext.lower() != new_ext.lower():
+                self._set_entry(output, current_base + new_ext)
+        state["input"] = input_path
+        state["name"] = new_path
+        # Switching back to a tool that already has this file loaded keeps its
+        # state (trim points, preview) instead of loading the file again.
+        if not (from_switch and same_input):
+            for callback in tool["callbacks"]:
+                callback(input_path)
+
+    def _note_output_folder(self):
+        """If the Output File is in a different folder from the generated name,
+        keep that folder for the other tools' names (for this input file)."""
+        tool = self._files_tool()
+        out = self._global_output.get().strip()
+        inp = self._global_input.get().strip()
+        if tool is None or tool["kind"] != "file" or not out or not inp:
+            return
+        out_dir = os.path.dirname(os.path.abspath(out))
+        auto_dir = os.path.dirname(os.path.abspath(tool["namer"](inp)))
+        if os.path.normcase(out_dir) != os.path.normcase(auto_dir):
+            self._out_dir_choice = {"input": inp, "dir": out_dir}
+        elif self._out_dir_choice["input"] == inp:
+            self._out_dir_choice = {"input": None, "dir": None}
+
+    def _set_global_input(self, path):
+        self._remember_folder(path)
+        self._set_entry(self._global_input, path)
+        self._global_input_changed()
+
+    def _global_input_changed(self, _event=None):
+        value = self._global_input.get().strip()
+        if value == self._files_input_seen:
+            return  # focus left the box without a change
+        self._files_input_seen = value
+        tool = self._files_tool()
+        if tool is not None and tool["kind"] == "file":
+            self._sync_file_tool(tool)
+
+    def _browse_global_input(self):
+        tool = self._files_tool() or {}
+        init_dir = self._get_initial_dir()
+        path = filedialog.askopenfilename(
+            filetypes=tool.get("file_filters") or VIDEO_FILTERS,
+            initialdir=init_dir if init_dir else None,
+        )
+        if path:
+            self._set_global_input(os.path.normpath(path))
+
+    def _browse_global_output(self):
+        tool = self._files_tool() or {}
+        current = self._global_output.get().strip()
+        path = filedialog.asksaveasfilename(
+            filetypes=tool.get("output_filetypes") or tool.get("file_filters") or VIDEO_FILTERS,
+            initialdir=(os.path.dirname(current) or None) if current else None,
+            initialfile=os.path.basename(current) if current else None,
+        )
+        if path:
+            self._set_entry(self._global_output, os.path.normpath(path))
+            self._note_output_folder()
+
+    # -- folder mode (the two batch tools)
+
+    def _set_global_folder(self, path):
+        self._set_entry(self._global_folder, path)
+        self._global_folder_changed()
+
+    def _global_folder_changed(self, force=False):
+        tool = self._files_tool()
+        if tool is None or tool["kind"] != "folder":
+            return
+        folder = self._global_folder.get().strip()
+        self._show_batch_out_folder(tool)
+        if force or folder != tool["scanned"]:
+            tool["scanned"] = folder
+            self.after(150, tool["on_folder"])
+
+    def _default_batch_out_folder(self, tool):
+        folder = self._global_folder.get().strip()
+        return os.path.join(folder, tool["subfolder"]) if folder else ""
+
+    def _show_batch_out_folder(self, tool):
+        choice = tool["out_choice"]
+        folder = self._global_folder.get().strip()
+        if choice["dir"] and choice["src"] == folder:
+            self._set_entry(self._global_out_folder, choice["dir"])
+        else:
+            self._set_entry(self._global_out_folder, self._default_batch_out_folder(tool))
+
+    def _note_out_folder_choice(self):
+        tool = self._files_tool()
+        if tool is None or tool["kind"] != "folder":
+            return
+        folder = self._global_folder.get().strip()
+        out = self._global_out_folder.get().strip()
+        default = self._default_batch_out_folder(tool)
+        if out and folder and os.path.normcase(os.path.abspath(out)) != os.path.normcase(
+                os.path.abspath(default)):
+            tool["out_choice"] = {"src": folder, "dir": out}
+        else:
+            tool["out_choice"] = {"src": None, "dir": None}
+
+    def _batch_output_dir(self):
+        """Where the active batch tool saves its files."""
+        self._note_out_folder_choice()
+        tool = self._files_tool()
+        out = self._global_out_folder.get().strip()
+        return out or (self._default_batch_out_folder(tool) if tool else "")
+
+    def _browse_global_folder(self):
+        init_dir = (self._global_folder.get().strip()
+                    or os.path.dirname(self._global_input.get().strip()) or None)
+        path = self._ask_folder_with_preview(initial_dir=init_dir, title="Select Source Folder")
+        if path:
+            self._set_global_folder(path)
+
+    def _browse_global_out_folder(self):
+        init_dir = self._global_out_folder.get().strip() or self._global_folder.get().strip() or None
+        if init_dir and not os.path.isdir(init_dir):
+            init_dir = os.path.dirname(init_dir)
+        path = self._ask_folder_with_preview(initial_dir=init_dir, title="Select Output Folder")
+        if path:
+            self._set_entry(self._global_out_folder, path)
+            self._note_out_folder_choice()
+
     def _build_tool_panel(
         self,
         parent,
@@ -2552,87 +2923,23 @@ class FFmpegToolkit(ctk.CTk, *((TkinterDnD.DnDWrapper,) if TkinterDnD else ())):
         output_filetypes = output_filetypes or file_filters
         opts = {"_input_change_callbacks": []}
 
-        _files_card, files_body = dashboard_card(parent, "Files")
-        input_frame = ctk.CTkFrame(files_body, fg_color="transparent")
-        input_frame.pack(fill="x", pady=(0, 5))
-
-        ctk.CTkLabel(input_frame, text="Input File:", width=label_width, anchor="w").pack(
-            side="left", padx=(0, 5)
+        # 11.6: the Input/Output File boxes are the global Files bar's.
+        input_entry = self._global_input
+        output_entry = self._global_output
+        tool = self._register_files_tool(
+            "file",
+            namer=lambda inp: output_namer(inp, opts),
+            callbacks=opts["_input_change_callbacks"],
+            file_filters=file_filters,
+            output_filetypes=output_filetypes,
         )
-        input_entry = ctk.CTkEntry(input_frame, placeholder_text="Select input file...")
-        input_entry.pack(side="left", fill="x", expand=True, padx=(0, 5))
-
-        output_frame = ctk.CTkFrame(files_body, fg_color="transparent")
-        output_frame.pack(fill="x")
-
-        ctk.CTkLabel(output_frame, text="Output File:", width=label_width, anchor="w").pack(
-            side="left", padx=(0, 5)
-        )
-        output_entry = ctk.CTkEntry(output_frame, placeholder_text="Auto-generated or browse...")
-        output_entry.pack(side="left", fill="x", expand=True, padx=(0, 5))
-
-        # Remembers the last auto-generated name, so a name the user has typed
-        # or browsed to survives the Input box losing focus and pressing Run
-        # (where only its extension may change). Choosing a new input file, or
-        # changing an option such as the LUFS target, re-asserts the generated
-        # name so its tag matches the new settings.
-        auto_state = {"input": None, "name": None}
 
         def update_output(*_args, keep_custom=True):
-            input_path = input_entry.get().strip()
-            if not input_path:
-                return
-            new_path = output_namer(input_path, opts)
-            current = output_entry.get().strip()
-            user_edited = bool(current) and current != auto_state["name"]
-            if not keep_custom or input_path != auto_state["input"] or not user_edited:
-                output_entry.delete(0, "end")
-                output_entry.insert(0, new_path)
-            else:
-                current_base, current_ext = os.path.splitext(current)
-                new_ext = os.path.splitext(new_path)[1]
-                if current_ext.lower() != new_ext.lower():
-                    output_entry.delete(0, "end")
-                    output_entry.insert(0, current_base + new_ext)
-            auto_state["input"] = input_path
-            auto_state["name"] = new_path
-            for callback in opts["_input_change_callbacks"]:
-                callback(input_path)
+            # The boxes are shared: only the tool on show may change them (a
+            # probe finishing after the user moved on must not).
+            if self._files_tool() is tool:
+                self._sync_file_tool(tool, keep_custom=keep_custom)
 
-        def browse_input():
-            init_dir = self._get_initial_dir()
-            path = filedialog.askopenfilename(
-                filetypes=file_filters, initialdir=init_dir if init_dir else None
-            )
-            if path:
-                self._remember_folder(path)
-                input_entry.delete(0, "end")
-                input_entry.insert(0, path)
-                update_output()
-
-        ctk.CTkButton(input_frame, text="Browse", width=80, command=browse_input).pack(
-            side="left"
-        )
-
-        def dropped_input(path):
-            self._remember_folder(path)
-            input_entry.delete(0, "end")
-            input_entry.insert(0, path)
-            update_output()
-
-        self._make_drop_target(input_entry, dropped_input)
-
-        def browse_output():
-            path = filedialog.asksaveasfilename(filetypes=output_filetypes)
-            if path:
-                output_entry.delete(0, "end")
-                output_entry.insert(0, path)
-
-        ctk.CTkButton(output_frame, text="Browse", width=80, command=browse_output).pack(
-            side="left"
-        )
-
-        input_entry.bind("<FocusOut>", update_output)
         opts["input_entry"] = input_entry
         opts["output_entry"] = output_entry
         opts["_update_output"] = update_output
@@ -2681,7 +2988,7 @@ class FFmpegToolkit(ctk.CTk, *((TkinterDnD.DnDWrapper,) if TkinterDnD else ())):
         progress.pack(fill="x", padx=4, pady=(2, 8))
         progress.set(0)
 
-        log_box = ctk.CTkTextbox(parent, font=ctk.CTkFont(family=MONO_FONT, size=12))
+        log_box = ctk.CTkTextbox(parent, font=ctk.CTkFont(family="Consolas", size=12))
         log_box.pack(fill="both", expand=True)
         log_box.configure(state="disabled")
         self._add_log_context_menu(log_box)
@@ -2731,10 +3038,19 @@ class FFmpegToolkit(ctk.CTk, *((TkinterDnD.DnDWrapper,) if TkinterDnD else ())):
                     (lambda: on_success(input_path, output_path, opts))
                     if on_success is not None else None
                 )
+                # Notes the cmd_builder left (e.g. what was done to the colours),
+                # logged once the log has been cleared for the run.
+                notes = opts.pop("_notes", None) or []
+
+                def pre_process():
+                    for text in notes:
+                        self._log(log_box, text)
+                    if pre_run is not None:
+                        pre_run(opts)
                 self._run_ffmpeg(
                     cmd, log_box, primary_btn, progress, abort_btn=abort_btn,
                     on_success=success_cb,
-                    pre_process=(lambda: pre_run(opts)) if pre_run is not None else None,
+                    pre_process=pre_process if (notes or pre_run is not None) else None,
                 )
 
         primary_btn.configure(command=run_command)
@@ -2772,13 +3088,13 @@ class FFmpegToolkit(ctk.CTk, *((TkinterDnD.DnDWrapper,) if TkinterDnD else ())):
 
         if log_box is not None:
             ctk.CTkButton(
-                button_row, text=f"Open Log in {TEXT_EDITOR_NAME}", width=170,
+                button_row, text="Open Log in Notepad", width=170,
                 command=lambda: self._open_log_in_notepad(log_box),
             ).pack(side="left", padx=(0, 8))
 
         ctk.CTkButton(button_row, text="Close", width=100, command=dialog.destroy).pack(side="left")
         dialog.transient(self)
-        dialog.after(10, dialog.lift)
+        dialog.after(10, lambda: self._bring_to_front(dialog))
         dialog.grab_set()
 
     def _list_windows_drives(self):
@@ -2853,7 +3169,7 @@ class FFmpegToolkit(ctk.CTk, *((TkinterDnD.DnDWrapper,) if TkinterDnD else ())):
         style.configure(
             "FFTExplorer.Treeview",
             background=INSET, fieldbackground=INSET, foreground=TEXT,
-            bordercolor=INSET, borderwidth=0, rowheight=24, font=(UI_FONT, 10),
+            bordercolor=INSET, borderwidth=0, rowheight=24, font=("Segoe UI", 10),
         )
         style.map(
             "FFTExplorer.Treeview",
@@ -2862,7 +3178,7 @@ class FFmpegToolkit(ctk.CTk, *((TkinterDnD.DnDWrapper,) if TkinterDnD else ())):
         style.configure(
             "FFTExplorer.Treeview.Heading",
             background=CARD_2, foreground=MUTED,
-            font=(UI_FONT, 10, "bold"), relief="flat",
+            font=("Segoe UI", 10, "bold"), relief="flat",
         )
         style.map("FFTExplorer.Treeview.Heading", background=[("active", CARD_2)])
 
@@ -2946,8 +3262,7 @@ class FFmpegToolkit(ctk.CTk, *((TkinterDnD.DnDWrapper,) if TkinterDnD else ())):
         tree.bind("<<TreeviewOpen>>", on_open)
         tree.bind("<<TreeviewSelect>>", on_select)
 
-        # Linux/macOS have no drive letters: the single root is "/".
-        for drive in self._list_windows_drives() or [os.sep]:
+        for drive in self._list_windows_drives():
             item_id = tree.insert("", "end", text=f"  {drive}", image=icons["folder"], values=("<DIR>",))
             folder_paths[item_id] = drive
             tree.insert(item_id, "end", text="")
@@ -3028,7 +3343,7 @@ class FFmpegToolkit(ctk.CTk, *((TkinterDnD.DnDWrapper,) if TkinterDnD else ())):
         y = self.winfo_rooty() + (self.winfo_height() - dialog_h) // 2
         dialog.geometry(f"{dialog_w}x{dialog_h}+{max(0, x)}+{max(0, y)}")
         dialog.deiconify()
-        dialog.after(10, dialog.lift)
+        dialog.after(10, lambda: self._bring_to_front(dialog))
         dialog.grab_set()
         dialog.wait_window()
         return result["path"]
@@ -3376,6 +3691,167 @@ class FFmpegToolkit(ctk.CTk, *((TkinterDnD.DnDWrapper,) if TkinterDnD else ())):
             ),
         )
 
+    # ---- What the picture is (from Little Freddy 2.0) ----
+    # A video often doesn't say which colour formula (matrix) it uses. Players then
+    # assume BT.709 for HD and BT.601 for SD, but FFmpeg's converter assumes BT.601
+    # for everything, so untagged HD (most films) came out with SD colours wherever
+    # FFmpeg turned it into a picture (the Basic Video Editor's preview and Scopes,
+    # Still Frame, Save Current Frame) or into RGB (the Gamma sliders): strong
+    # colours were up to 11 levels out. A setparams at the very start of the chain
+    # states what players assume; it has to come before the first scale, which is
+    # where FFmpeg converts (after it, it did nothing). HDR (PQ / HLG, e.g. UHD
+    # Blu-ray films) is converted to ordinary Rec.709 first, as ProRes Export's
+    # "Convert to SDR" does, or it looks flat, grey and washed out.
+
+    def _picture_facts(self, probe):
+        """What the first video stream says about its picture (None where it says nothing)."""
+        video = self._prores_first_video(probe)
+
+        def known(value):
+            return value if value and value not in ("unknown", "unspecified", "reserved") else None
+        trc = known(video.get("color_transfer"))
+        pix = video.get("pix_fmt") or ""
+        dv = None
+        for side in video.get("side_data_list") or []:
+            if "dv_profile" in side:
+                dv = side.get("dv_profile")
+        return {
+            "height": int(video.get("height") or 0),
+            "fps": self._parse_rate(video.get("avg_frame_rate")) or self._parse_rate(video.get("r_frame_rate")) or 0,
+            "matrix": known(video.get("color_space")),
+            "primaries": known(video.get("color_primaries")),
+            "trc": trc,
+            "hdr": trc if trc in self._HDR_TRANSFERS else None,
+            "range": "pc" if video.get("color_range") == "pc" or pix.startswith("yuvj") else "tv",
+            "pix": pix,
+            "dv": dv,
+        }
+
+    def _picture_facts_for(self, path):
+        """_picture_facts for a file, read once (cached by path and change time)."""
+        try:
+            key = (path, os.path.getmtime(path))
+        except OSError:
+            key = (path, None)
+        cache = getattr(self, "_facts_cache", None)
+        if cache is None:
+            cache = self._facts_cache = {}
+        if key not in cache:
+            cache[key] = self._picture_facts(self._probe_full(path) or {})
+        return cache[key]
+
+    def _assumed_matrix(self, facts):
+        """The video's colour formula: as stated, or what players assume."""
+        if facts.get("matrix") in self._KNOWN_MATRICES + ("bt2020c",):
+            return facts["matrix"]
+        h = facts.get("height") or 0
+        if h > 576:
+            return "bt709"
+        return "bt470bg" if h == 576 or abs((facts.get("fps") or 0) - 25) < 0.1 else "smpte170m"  # PAL or NTSC
+
+    def _label_filter(self, facts):
+        """setparams for the colour labels the video doesn't state ('' if it
+        states them all, or it's HDR: _tonemap_filter() then does everything)."""
+        if not facts.get("height") or facts.get("hdr"):
+            return ""
+        m = self._assumed_matrix(facts)
+        sd = m in ("smpte170m", "bt470bg")
+        labels = []
+        if facts.get("matrix") not in self._KNOWN_MATRICES + ("bt2020c",):
+            labels.append(f"colorspace={m}")
+        if not facts.get("primaries"):
+            labels.append(f"color_primaries={m if sd else ('bt2020' if m.startswith('bt2020') else 'bt709')}")
+        if not facts.get("trc"):
+            labels.append(f"color_trc={'smpte170m' if sd else 'bt709'}")
+        if not labels:
+            return ""
+        return "setparams=" + ":".join(labels + [f"range={facts.get('range') or 'tv'}"])
+
+    def _tonemap_filter(self, facts):
+        """HDR -> SDR (Rec.709) for an HDR video ('' if it isn't HDR, or this
+        FFmpeg can't). hable, as ProRes Export: measured against VLC on an HDR10
+        film in Little Freddy, it matched within a few levels (mobius was far too
+        bright). 10-bit out, so the edits after it keep their precision."""
+        if not facts.get("hdr") or not (self._ffmpeg_has_filter("zscale") and self._ffmpeg_has_filter("tonemap")):
+            return ""
+        chain = (f"zscale=tin={facts['hdr']}:pin=bt2020:min=bt2020nc:rin={facts.get('range') or 'tv'}:"
+                 "t=linear:p=bt2020:npl=100,format=gbrpf32le,zscale=p=bt709,"
+                 "tonemap=tonemap=hable:desat=0,zscale=t=bt709:m=bt709:r=tv,format=yuv420p10le")
+        if self._ffmpeg_has_filter("sidedata"):
+            # The HDR brightness information goes too: left in, a player or TV can
+            # take the new (SDR) file for HDR and show it wrongly.
+            chain += (",sidedata=mode=delete:type=MASTERING_DISPLAY_METADATA,"
+                      "sidedata=mode=delete:type=CONTENT_LIGHT_LEVEL")
+        return chain
+
+    # Tags for a file whose picture was converted from HDR.
+    _SDR_TAGS = ["-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709"]
+
+    def _source_filters(self, facts, tonemap=True):
+        """The start of a re-encode's -vf chain, putting the picture in plain
+        terms before any edit (a list): the colour labels, then HDR -> SDR, or
+        full range (phones, screen recordings) -> TV range, so Contrast and the
+        Shadows (which work between TV black and white) act on the right scale."""
+        parts = []
+        if self._label_filter(facts):
+            parts.append(self._label_filter(facts))
+        hdr = self._tonemap_filter(facts) if tonemap else ""
+        if hdr:
+            parts.append(hdr)
+        elif facts.get("range") == "pc" and not facts.get("hdr"):
+            parts.append("scale=in_range=pc:out_range=tv"
+                         + (",format=yuv420p" if (facts.get("pix") or "").startswith("yuvj") else ""))
+        return parts
+
+    def _sd_to_hd_filter(self, facts, out_h, always=False):
+        """SD (BT.601) colours converted to HD's BT.709, which every player
+        assumes for HD, when an SD video is made HD (taller than 576), or
+        `always` ('' otherwise). fast=1 converts the colour formula only, as
+        SD-to-HD conversion normally does: the full conversion also remaps the
+        colour gamut and clipped strong colours (21 levels out on a test
+        pattern; fast: 0.6)."""
+        m = self._assumed_matrix(facts)
+        if facts.get("hdr") or not facts.get("height") or m not in ("smpte170m", "bt470bg"):
+            return ""
+        if not always and (out_h or 0) <= 576:
+            return ""
+        return f"colorspace=all=bt709:iall={m}:fast=1"
+
+    def _picture_filters(self, facts, jpeg=False):
+        """-vf for a frame turned into a picture ('' for none): the labels and
+        HDR -> SDR. A JPEG is always read back as BT.601 YCbCr, but FFmpeg
+        writes the video's own values into it, so for JPEG the picture is also
+        converted to BT.601 full range (4:4:4: no colour detail lost)."""
+        parts = []
+        if self._label_filter(facts):
+            parts.append(self._label_filter(facts))
+        if self._tonemap_filter(facts):
+            parts.append(self._tonemap_filter(facts))
+        if jpeg:
+            parts.append("scale=out_color_matrix=bt601:out_range=pc,format=yuvj444p")
+        return ",".join(parts)
+
+    def _picture_notes(self, facts, tonemapped=False, sd_to_hd=False, kept_hdr=False):
+        """Log lines on what was done to the picture's colours."""
+        notes = []
+        if tonemapped:
+            notes.append(f"Colour: HDR ({facts['hdr']}) converted to SDR (Rec.709).\n")
+        elif kept_hdr:
+            notes.append(f"Colour: HDR ({facts['hdr']}) kept (H.265); choose H.264 for an SDR copy.\n")
+        elif facts.get("hdr"):
+            notes.append("Colour: HDR, but this FFmpeg can't convert it (needs zscale and tonemap).\n")
+        if facts.get("height") and not facts.get("hdr") and facts.get("matrix") not in self._KNOWN_MATRICES + ("bt2020c",):
+            notes.append(f"Colour: the video doesn't state its colour formula -- read as "
+                         f"{self._assumed_matrix(facts)}, as players do.\n")
+        if facts.get("range") == "pc" and not facts.get("hdr"):
+            notes.append("Colour: full range, converted to TV range.\n")
+        if sd_to_hd:
+            notes.append("Colour: SD colours (BT.601) converted to HD's BT.709.\n")
+        if facts.get("dv") == 5:
+            notes.append("\u26a0 Dolby Vision profile 5: FFmpeg can't convert its colours here, "
+                         "so the picture will look wrong (green / purple).\n")
+        return notes
+
     # ---- Scaling helpers (shared by Proxy Creator and Video Scaler) ----
 
     @staticmethod
@@ -3456,10 +3932,19 @@ class FFmpegToolkit(ctk.CTk, *((TkinterDnD.DnDWrapper,) if TkinterDnD else ())):
             crf_label.pack(side="right", padx=(5, 0))
 
         def cmd_builder(ffmpeg, inp, out, opts):
-            scale = SCALES[opts["resolution"].get()]
+            facts = self._picture_facts_for(inp)
+            filters = self._source_filters(facts) + [SCALES[opts["resolution"].get()]]
+            # The proxy is always tagged Rec.709, so SD (BT.601) colours are
+            # converted to it whatever the size.
+            sd = self._sd_to_hd_filter(facts, None, always=True)
+            if sd:
+                filters.append(sd)
+            filters.append("format=yuv420p")
+            opts["_notes"] = self._picture_notes(facts, tonemapped=bool(self._tonemap_filter(facts)),
+                                                 sd_to_hd=bool(sd))
             return [
                 ffmpeg, "-hide_banner", "-i", inp,
-                "-vf", f"{scale},format=yuv420p",
+                "-vf", ",".join(filters),
                 *self._video_encoder_args(opts["codec"].get(), opts["crf"].get(), "fast"),
                 "-colorspace", "bt709",
                 "-color_trc", "bt709",
@@ -3476,6 +3961,8 @@ class FFmpegToolkit(ctk.CTk, *((TkinterDnD.DnDWrapper,) if TkinterDnD else ())):
                       "Optimisations Applied:\n"
                       "  - NVIDIA GPU: if this PC has an NVIDIA graphics card FFmpeg can use, the Codec menu also offers H.264 / H.265 (NVIDIA GPU), about 3x faster but with bigger files at the same quality.\n"
                       "  - Rec.709 Gamma Standardisation: Prevents proxies from appearing washed out or darker than the source footage.\n"
+                      "  - True Colours: HDR footage is converted to SDR (Rec.709); SD (BT.601) colours are converted to Rec.709; "
+                      "video that doesn't state its colour formula is read the way players read it; full range is made TV range.\n"
                       "  - Lossless PCM Audio Transcoding: Replaces heavy movie codecs with uncompressed 16-bit streams to stop timeline scrubbing lag and sync errors.\n"
                       "  - Aspect-Safe Sizing: 720p/480p set the short side, so portrait and non-16:9 footage isn't squashed; sizes are kept even for the encoder.\n\n"
                       "ℹ️  FFmpeg command:\n"
@@ -3826,17 +4313,30 @@ class FFmpegToolkit(ctk.CTk, *((TkinterDnD.DnDWrapper,) if TkinterDnD else ())):
             return True
 
         def cmd_builder(ffmpeg, inp, out, opts):
-            vf = self._scaler_filter(opts)
             is_h264 = self._is_h264(opts["codec"].get())
+            facts = self._picture_facts(get_probe(inp))
+            # H.265 can carry HDR, so it keeps it; H.264 (8-bit) gets an SDR picture.
+            keep_hdr = bool(facts.get("hdr")) and not is_h264
+            filters = self._source_filters(facts, tonemap=not keep_hdr) + [self._scaler_filter(opts)]
+            src = self._display_size(get_probe(inp))
+            size = self._scaler_output_size(src, opts) if src else None
+            sd = self._sd_to_hd_filter(facts, size[1] if size else 0)
+            if sd:
+                filters.append(sd)
             if is_h264:
                 # 8-bit 4:2:0 plays everywhere; H.265 keeps the source's
                 # bit depth so 10-bit/HDR footage doesn't band.
-                vf += ",format=yuv420p"
+                filters.append("format=yuv420p")
+            vf = ",".join(filters)
+            tonemapped = not keep_hdr and bool(self._tonemap_filter(facts))
+            opts["_notes"] = self._picture_notes(facts, tonemapped=tonemapped, sd_to_hd=bool(sd),
+                                                 kept_hdr=keep_hdr)
             cmd = [
                 ffmpeg, "-hide_banner", "-i", inp,
                 "-map", "0:v:0", "-map", "0:a?", "-map_metadata", "0",
                 "-vf", vf,
                 *self._video_encoder_args(opts["codec"].get(), opts["crf"].get(), "medium"),
+                *(self._SDR_TAGS if tonemapped else []),
             ]
             ext = os.path.splitext(out)[1].lower()
             if not is_h264 and ext in (".mp4", ".m4v", ".mov"):
@@ -3867,6 +4367,9 @@ class FFmpegToolkit(ctk.CTk, *((TkinterDnD.DnDWrapper,) if TkinterDnD else ())):
                 "  - Lanczos scaling for the sharpest result.\n"
                 "  - Sizes kept even, as H.264/H.265 require.\n"
                 "  - Rotated phone footage is sized by how it looks, not how it's stored.\n"
+                "  - True Colours: HDR footage is converted to SDR (Rec.709) for H.264 and kept as HDR for H.265; "
+                "SD (BT.601) video made HD gets HD's Rec.709 colours; video that doesn't state its colour formula "
+                "is read the way players read it; full range is made TV range.\n"
                 "  - All audio tracks copied untouched (fast, no quality loss). Subtitles are not copied.\n"
                 "  - Warns before upscaling.\n\n"
                 "ℹ️  FFmpeg command (720p, H.264):\n"
@@ -3889,20 +4392,23 @@ class FFmpegToolkit(ctk.CTk, *((TkinterDnD.DnDWrapper,) if TkinterDnD else ())):
     _CROP_PREVIEW_BG = "#ffffff"  # under the checkerboard (only shows at the border)
     _CROP_CHECKER = ("#ffffff", "#dcdcdc")  # pale "transparent" squares, so black edges stand out
     # Colour sliders: (key, label, colour of the filled part, lowest, highest).
-    # Gamma's zero sits a third of the way along (-50..+100); the Basics' sits
-    # in the middle (-100..+100). Shown values become FFmpeg settings in
-    # _colour_settings().
-    _GAMMA_SLIDERS = (("r", "Red", "#ef4444", -50, 100),
-                      ("g", "Green", "#22c55e", -50, 100),
-                      ("b", "Blue", "#3b82f6", -50, 100))
-    _BASICS_SLIDERS = (("brightness", "Brightness", "#d9dce6", -100, 100),
-                       ("contrast", "Contrast", "#d9dce6", -100, 100),
-                       ("saturation", "Saturation", "#d9dce6", -100, 100))
+    # The ranges cover the useful part only (from Little Freddy 2.0, 21 October;
+    # Adrian: Brightness went to 100 but the useful range is about 10, so the
+    # useful part was cramped): Gamma -60..+60, the Basics and Shadows -30..+30,
+    # so each step is a wider move of the mouse. A step still does what it did
+    # (Brightness +10 is the same as before). Shown values become FFmpeg
+    # settings in _colour_settings().
+    _GAMMA_SLIDERS = (("r", "Red", "#ef4444", -60, 60),
+                      ("g", "Green", "#22c55e", -60, 60),
+                      ("b", "Blue", "#3b82f6", -60, 60))
+    _BASICS_SLIDERS = (("brightness", "Brightness", "#d9dce6", -30, 30),
+                       ("contrast", "Contrast", "#d9dce6", -30, 30),
+                       ("saturation", "Saturation", "#d9dce6", -30, 30))
 
     @staticmethod
     def _colour_settings(colour):
         """Slider values -> (gamma r, g, b, brightness, contrast, saturation)
-        as FFmpeg uses them. Gamma 1 + v/100 (0.5 to 2.0, above 1 = lighter);
+        as FFmpeg uses them. Gamma 1 + v/100 (0.4 to 1.6 on the slider, above 1 = lighter);
         brightness v/200 (-0.5 to +0.5); contrast 2^(v/100), the steepness of
         the contrast curve at its pivot (0.5 to 2, 1 = none); saturation
         1 + v/100 (0 = black and white, up to 2)."""
@@ -3921,24 +4427,100 @@ class FFmpegToolkit(ctk.CTk, *((TkinterDnD.DnDWrapper,) if TkinterDnD else ())):
             return pivot * (x / pivot) ** k
         return 1 - (1 - pivot) * ((1 - x) / (1 - pivot)) ** k
 
-    @staticmethod
-    def _contrast_filter(pivot, k):
+    @classmethod
+    def _contrast_filter(cls, pivot, k):
         """lutyuv for _contrast_curve. minval/maxval are the luma's black and
         white levels (16/235 for most video), so it fits any range or bit depth."""
-        x = "st(0,clip((val-minval)/(maxval-minval),0,1))"
-        curve = (f"if(lt(ld(0),{pivot:.4f}),{pivot:.4f}*pow(ld(0)/{pivot:.4f},{k:.4f}),"
-                 f"1-{1 - pivot:.4f}*pow((1-ld(0))/{1 - pivot:.4f},{k:.4f}))")
-        return f"lutyuv=y='{x};minval+(maxval-minval)*{curve}'"
+        return cls._luma_filter(pivot, k, ())
+
+    # Shadows (Basic Video Editor; from Little Freddy 2.0): like DaVinci Resolve's
+    # zone controls, each slider lifts (+) or deepens (-) one band of the
+    # brightness range: Deep blacks the darkest quarter, Low mids the next
+    # quarter. Each band gets a smooth bump that is zero (and flat) at the band's
+    # top edge, so the curve has no corners (which can show as banding); black
+    # and white stay put, the other bands are untouched, and only brightness
+    # (luma) changes, so colours stay true.
+    #   - Deep blacks: t(1-t)^3, which starts working right from black and is
+    #     strongest a quarter of the way up the band (about 6% of the range).
+    #     (A symmetric sin^2 bump, tried first in Freddy, peaked at 12.5% and
+    #     changed the lower mids more than the deep blacks.)
+    #   - Low mids: sin^2, strongest in the band's middle.
+    # Each slider's full strength is 10% short of the point where a shade could
+    # overtake a lighter one, so near black there is more room to lift than
+    # to deepen.
+    _ZONES = (("deep", 0.0, 0.25, "low"), ("lowmid", 0.25, 0.5, "middle"))
+    # Per shape: (peak of the bump's raw form, steepest rise, steepest fall), in band units.
+    _ZONE_SHAPES = {"low": (27 / 256, 1.0, 0.25), "middle": (1.0, math.pi, math.pi)}
+    _ZONE_SPARE = 0.9
+    _SHADOWS_SLIDERS = (("deep", "Deep blacks  (darkest quarter)", "#8b93b5", -30, 30),
+                        ("lowmid", "Low mids  (second quarter)", "#8b93b5", -30, 30))
+    _SHADOWS_INFO = (
+        "Shadows work like the zone controls in DaVinci Resolve: each slider changes just one band of the "
+        "picture's brightness, from black (0) to white (100).\n\n"
+        "  - Deep blacks: the darkest quarter (0 to 25), most strongly near the bottom (around 6). + brings "
+        "detail up out of the shadows; - makes them deeper and richer (gently: near black there's little room "
+        "before the darkest shades would crush together).\n"
+        "  - Low mids: the next quarter (25 to 50), the darker half of the mid-tones.\n\n"
+        "Each slider fades out towards the top of its band (Low mids also towards its bottom), so there are "
+        "no hard steps (which can show as banding). Pure black and pure white stay where they are, a shade "
+        "never overtakes a lighter one, and only the brightness changes, so colours stay true. They work after "
+        "Contrast, in the same step, so the video is still only processed once.\n\n"
+        "Tip: tick Show scopes and watch the bottom of the waveform as you move them.")
+
+    @classmethod
+    def _zone_shifts(cls, colour):
+        """[(start, end, shape, shift at the bump's peak)] for the Shadows sliders
+        not at 0. The shift is as far as the curve can go and still always rise."""
+        shifts = []
+        for key, a, b, shape in cls._ZONES:
+            v = colour.get(key, 0) / 100
+            if v:
+                peak, rise, fall = cls._ZONE_SHAPES[shape]
+                steep = (fall if v > 0 else rise) / peak / (b - a)
+                shifts.append((a, b, shape, v * cls._ZONE_SPARE / steep))
+        return shifts
+
+    @classmethod
+    def _zone_curve(cls, x, shifts):
+        """The Shadows on one level, x and the result 0..1 (black..white)."""
+        for a, b, shape, d in shifts:
+            if a <= x <= b:
+                t = (x - a) / (b - a)
+                if shape == "low":
+                    return x + d * t * (1 - t) ** 3 / cls._ZONE_SHAPES["low"][0]
+                return x + d * math.sin(math.pi * t) ** 2
+        return x
+
+    @staticmethod
+    def _luma_filter(pivot, k, shifts):
+        """One lutyuv for the contrast curve (k != 1) and then the Shadows
+        (_zone_curve), on the luma. minval/maxval are its black and white
+        levels (16/235 for most video), so it fits any range or bit depth."""
+        steps = ["st(0,clip((val-minval)/(maxval-minval),0,1))"]
+        if k != 1:
+            steps.append(f"st(0,if(lt(ld(0),{pivot:.4f}),{pivot:.4f}*pow(ld(0)/{pivot:.4f},{k:.4f}),"
+                         f"1-{1 - pivot:.4f}*pow((1-ld(0))/{1 - pivot:.4f},{k:.4f})))")
+        if shifts:
+            expr = "ld(0)"
+            for a, b, shape, d in reversed(shifts):
+                t = f"(ld(0)-{a:.4f})/{b - a:.4f}"
+                bump = (f"({t})*pow(1-({t}),3)/{27 / 256:.6f}" if shape == "low"
+                        else f"pow(sin(PI*{t}),2)")
+                expr = f"if(between(ld(0),{a:.4f},{b:.4f}),ld(0)+{d:.5f}*{bump},{expr})"
+            steps.append(f"st(0,{expr})")
+        return f"lutyuv=y='{';'.join(steps)};minval+(maxval-minval)*ld(0)'"
+
 
     @classmethod
     def _colour_filters(cls, colour, pivot=0.5):
         """FFmpeg filters for the colour sliders ('' when all are at zero):
-        lutyuv for contrast (about `pivot`), eq for brightness/saturation,
-        then lutrgb for each channel's gamma."""
+        lutyuv for contrast (about `pivot`) and the Shadows, eq for
+        brightness/saturation, then lutrgb for each channel's gamma."""
         gr, gg, gb, bright, contrast, sat = cls._colour_settings(colour)
+        shifts = cls._zone_shifts(colour)
         parts = []
-        if contrast != 1:
-            parts.append(cls._contrast_filter(pivot, contrast))
+        if contrast != 1 or shifts:
+            parts.append(cls._luma_filter(pivot, contrast, shifts))
         if bright or sat != 1:
             parts.append(f"eq=brightness={bright:.3f}:saturation={sat:.2f}")
         if (gr, gg, gb) != (1, 1, 1):
@@ -3950,13 +4532,30 @@ class FFmpegToolkit(ctk.CTk, *((TkinterDnD.DnDWrapper,) if TkinterDnD else ())):
     def _apply_colour_to_image(cls, img, colour, pivot=0.5):
         """The same colour changes as _colour_filters, on a PIL image, for the preview."""
         gr, gg, gb, bright, contrast, sat = cls._colour_settings(colour)
-        if bright or contrast != 1 or sat != 1:
-            # The contrast curve and then eq's brightness on the luma; chroma scaled.
-            y, cb, cr = img.convert("YCbCr").split()
-            curve = (lambda x: cls._contrast_curve(x, pivot, contrast)) if contrast != 1 else (lambda x: x)
-            y = y.point([max(0, min(255, round((curve(v / 255) + bright) * 255))) for v in range(256)])
-            cb, cr = (c.point(lambda v: max(0, min(255, round((v - 128) * sat + 128)))) for c in (cb, cr))
-            img = PilImage.merge("YCbCr", (y, cb, cr)).convert("RGB")
+        shifts = cls._zone_shifts(colour)
+        if bright or contrast != 1 or sat != 1 or shifts:
+            # The contrast curve, the Shadows, then eq's brightness on the luma,
+            # and saturation. Done in RGB: converting to YCbCr and back moved
+            # pixels by a level or two even where nothing changed (the scopes
+            # misread). A change of luma adds the same amount to R, G and B, as it
+            # does when FFmpeg changes Y; saturation is a blend away from the grey
+            # of the same luma (PIL's "L" uses the same weights as YCbCr's Y).
+            y = img.convert("L")
+
+            def curve(x):
+                if contrast != 1:
+                    x = cls._contrast_curve(x, pivot, contrast)
+                return cls._zone_curve(x, shifts)
+            # eq adds its brightness in TV-range steps (256 to the 219 from black to
+            # white), so on screen it moves the picture 256/219 times as far as the
+            # number says: measured on a film, FFmpeg lifted it 1.16x the old preview.
+            lift = bright * 256 / 219
+            y2 = y.point([max(0, min(255, round((curve(v / 255) + lift) * 255))) for v in range(256)])
+            if sat != 1:
+                img = PilImage.blend(PilImage.merge("RGB", (y, y, y)), img, sat)  # sat > 1 extrapolates
+            up, down = ImageChops.subtract(y2, y), ImageChops.subtract(y, y2)
+            img = PilImage.merge("RGB", [ImageChops.subtract(ImageChops.add(band, up), down)
+                                         for band in img.split()])
         if (gr, gg, gb) != (1, 1, 1):
             luts = []
             for g in (gr, gg, gb):
@@ -3966,7 +4565,7 @@ class FFmpegToolkit(ctk.CTk, *((TkinterDnD.DnDWrapper,) if TkinterDnD else ())):
 
     _PIVOT_SAMPLES = 8
 
-    def _measure_pivot(self, path, duration):
+    def _measure_pivot(self, path, duration, facts=None):
         """The video's average level (0..1), for Contrast to pivot on: the mean
         luma of a few small frames spread through it, leaving out pure black
         (letterbox bars). 0.5 if it can't be read."""
@@ -3974,8 +4573,10 @@ class FFmpegToolkit(ctk.CTk, *((TkinterDnD.DnDWrapper,) if TkinterDnD else ())):
             if duration else [0.0]
         counts = [0] * 256
         for t in times:
+            vf = ",".join(part for part in (self._label_filter(facts or {}), "scale=160:-2",
+                                            self._tonemap_filter(facts or {})) if part)
             cmd = [self._ffmpeg_path, "-hide_banner", "-v", "error", "-ss", f"{t:.3f}", "-i", path,
-                   "-frames:v", "1", "-vf", "scale=160:-2", "-f", "image2pipe", "-c:v", "bmp", "-"]
+                   "-frames:v", "1", "-vf", vf, "-f", "image2pipe", "-c:v", "bmp", "-"]
             try:
                 result = subprocess.run(cmd, capture_output=True, timeout=20, **SUBPROCESS_WINDOW_KWARGS)
                 if result.returncode == 0 and result.stdout:
@@ -4027,8 +4628,9 @@ class FFmpegToolkit(ctk.CTk, *((TkinterDnD.DnDWrapper,) if TkinterDnD else ())):
         win.withdraw()
         win.title("Scopes")
         win.resizable(False, False)
+        # Kept above the app's own window by transient(); not "-topmost", which also put it
+        # above Help windows, messages and every other window opened after it.
         win.transient(self)
-        win.attributes("-topmost", True)
         win.protocol("WM_DELETE_WINDOW", self._scopes_closed_by_user)
         wave_w, parade_w, height = round(260 * px), round(360 * px), round(180 * px)
         gutter = round(24 * px)  # the level labels sit left of each trace
@@ -4254,15 +4856,13 @@ class FFmpegToolkit(ctk.CTk, *((TkinterDnD.DnDWrapper,) if TkinterDnD else ())):
             "resize": "Keep size",  # or a Video Scaler preset (720p, 50%...)
             "mode": "stretch",  # "stretch" = Stretch Mode (frame size kept), "crop" = Crop Mode
             # Colour sliders, as shown (0 = no change). See colour_settings().
-            "colour": {"r": 0, "g": 0, "b": 0, "brightness": 0, "contrast": 0, "saturation": 0},
+            "colour": {"r": 0, "g": 0, "b": 0, "brightness": 0, "contrast": 0, "saturation": 0,
+                       "deep": 0, "lowmid": 0},   # Shadows: the darkest quarter, the next quarter
             "gamma_linked": True,
             "pivot": None,      # video's average level, for Contrast (see _measure_pivot)
             "request_id": 0,
             "debounce_job": None,
             "repeat_job": None,
-            "preview_path": os.path.join(
-                tempfile.gettempdir(), f"ffmpeg_toolkit_crop_{os.getpid()}.jpg"
-            ),
         }
         widgets = {}
         # Same choices as the Video Scaler, minus Custom size.
@@ -4556,6 +5156,15 @@ class FFmpegToolkit(ctk.CTk, *((TkinterDnD.DnDWrapper,) if TkinterDnD else ())):
                 ctk.CTkLabel(row, text="", image=icons[key], width=26).pack(side="left")
             slider_rows(basics_box, self._BASICS_SLIDERS, icon)
 
+            # Shadows: Deep blacks and Low mids (zone controls, as in DaVinci Resolve).
+            shadows_box, shadows_top = panel("Shadows")
+            self._make_info_icon(shadows_top, "Shadows", self._SHADOWS_INFO).pack(side="right")
+
+            def swatch(row, key, _colour):
+                ctk.CTkLabel(row, text="\u25a0", width=26, text_color="#3a4256" if key == "deep" else "#69728a",
+                             font=ctk.CTkFont(size=18)).pack(side="left")
+            slider_rows(shadows_box, self._SHADOWS_SLIDERS, swatch)
+
             self._scopes_var = tk.BooleanVar(value=bool(self._settings.get("show_scopes", False)))
             scopes = ctk.CTkCheckBox(column, text="Show scopes  (waveform, RGB Parade)",
                                      variable=self._scopes_var, checkbox_width=18, checkbox_height=18,
@@ -4615,8 +5224,8 @@ class FFmpegToolkit(ctk.CTk, *((TkinterDnD.DnDWrapper,) if TkinterDnD else ())):
                 "Linked moves Red, Green and Blue together; Unlinked lets you adjust "
                 "each colour on its own, e.g. to warm up or cool down the picture.\n\n"
                 "BASICS\n"
-                "Brightness, Contrast and Saturation (colour strength). "
-                "-100 Saturation gives black and white.\n\n"
+                "Brightness, Contrast and Saturation (colour strength), each from -30 to +30: "
+                "the useful range, so small changes are easy to make.\n\n"
                 "TIPS\n"
                 "- 0 means no change. Double-click a slider to set it back to 0.\n"
                 "- Before shows the original; After shows the result.\n"
@@ -4763,20 +5372,25 @@ class FFmpegToolkit(ctk.CTk, *((TkinterDnD.DnDWrapper,) if TkinterDnD else ())):
                 return
             state["request_id"] += 1
             request_id = state["request_id"]
-            preview_path = state["preview_path"]
+            facts = state.get("facts") or {}
+            # The colour labels, a frame no wider than 1280 (render_preview scales
+            # the trim to it), then HDR -> SDR, as the new file will have it.
+            vf = ",".join(part for part in (self._label_filter(facts), "scale=w='min(1280,iw)':h=-2",
+                                            self._tonemap_filter(facts)) if part)
 
             def worker():
+                # Straight to RGB (BMP): a JPEG's colours are read back as BT.601.
                 cmd = [
-                    self._ffmpeg_path, "-hide_banner", "-y",
+                    self._ffmpeg_path, "-hide_banner", "-v", "error",
                     "-ss", self._format_seconds_as_timecode(seconds), "-i", input_path,
-                    "-frames:v", "1", "-update", "1", "-q:v", "3", preview_path,
+                    "-frames:v", "1", "-vf", vf, "-f", "image2pipe", "-c:v", "bmp", "-",
                 ]
                 img = None
                 try:
-                    result = subprocess.run(cmd, capture_output=True, timeout=20,
+                    result = subprocess.run(cmd, capture_output=True, timeout=30,
                                             **SUBPROCESS_WINDOW_KWARGS)
-                    if result.returncode == 0 and os.path.isfile(preview_path):
-                        img = PilImage.open(preview_path)
+                    if result.returncode == 0 and result.stdout:
+                        img = PilImage.open(io.BytesIO(result.stdout))
                         img.load()
                         img = img.convert("RGB")
                 except Exception:
@@ -4798,7 +5412,8 @@ class FFmpegToolkit(ctk.CTk, *((TkinterDnD.DnDWrapper,) if TkinterDnD else ())):
             # Called on every output-name refresh too, so only act on a new file.
             if input_path == state["input"]:
                 return
-            state.update(input=input_path, src=None, frame=None, duration=None, h=0, v=0, pivot=None)
+            state.update(input=input_path, src=None, frame=None, duration=None, h=0, v=0, pivot=None,
+                         facts={})
             self._scope_source = None
             self._schedule_scopes()
             show_message("Reading the video...")
@@ -4818,6 +5433,7 @@ class FFmpegToolkit(ctk.CTk, *((TkinterDnD.DnDWrapper,) if TkinterDnD else ())):
                         show_message("Couldn't read this video's size -- is it a video file?")
                         widgets["size"].configure(text="Frame size unknown.", text_color=AMBER)
                         return
+                    state["facts"] = self._picture_facts(probe)
                     sar = str(self._prores_first_video(probe).get("sample_aspect_ratio") or "1:1")
                     sar = sar.replace(":", "/")
                     state["sar"] = sar if not sar.startswith("0") else "1"
@@ -4848,8 +5464,10 @@ class FFmpegToolkit(ctk.CTk, *((TkinterDnD.DnDWrapper,) if TkinterDnD else ())):
         def start_pivot_measure(path, duration):
             """Measure the video's average level in the background (a few
             seconds), for Contrast to pivot on."""
+            facts = state.get("facts") or {}
+
             def worker():
-                pivot = self._measure_pivot(path, duration)
+                pivot = self._measure_pivot(path, duration, facts)
 
                 def done():
                     if state["input"] == path:
@@ -4875,7 +5493,7 @@ class FFmpegToolkit(ctk.CTk, *((TkinterDnD.DnDWrapper,) if TkinterDnD else ())):
                         "or move a colour slider.")
             if state["pivot"] is None and state["colour"]["contrast"]:
                 # The background measurement hasn't finished: measure it now.
-                state["pivot"] = self._measure_pivot(input_path, state["duration"])
+                state["pivot"] = self._measure_pivot(input_path, state["duration"], state.get("facts"))
             return None
 
         def cmd_builder(ffmpeg, inp, out, opts):
@@ -4883,7 +5501,10 @@ class FFmpegToolkit(ctk.CTk, *((TkinterDnD.DnDWrapper,) if TkinterDnD else ())):
             th, tv = state["h"], state["v"]
             kept_w, kept_h = kept_size()
             out_w, out_h = output_size()
-            filters = []
+            facts = state.get("facts") or {}
+            # The colour labels, then HDR -> SDR or full range -> TV range, first,
+            # so every change works on ordinary values.
+            filters = self._source_filters(facts)
             if (kept_w, kept_h) != (w, h):
                 filters.append(f"crop={kept_w}:{kept_h}:{th}:{tv}")
             if (out_w, out_h) != (kept_w, kept_h):
@@ -4892,6 +5513,9 @@ class FFmpegToolkit(ctk.CTk, *((TkinterDnD.DnDWrapper,) if TkinterDnD else ())):
                 # keeps the original pixel shape (scale would otherwise change
                 # it to keep the trimmed picture's proportions).
                 filters.append(f"scale={out_w}:{out_h}:flags=lanczos,setsar={state['sar']}")
+            sd = self._sd_to_hd_filter(facts, out_h)
+            if sd:
+                filters.append(sd)
             colour = self._colour_filters(state["colour"], contrast_pivot())
             if colour:
                 filters.append(colour)
@@ -4899,11 +5523,14 @@ class FFmpegToolkit(ctk.CTk, *((TkinterDnD.DnDWrapper,) if TkinterDnD else ())):
             if is_h264 or colour:  # the colour filters work in 8-bit
                 filters.append("format=yuv420p")
             vf = ",".join(filters)
+            tonemapped = bool(self._tonemap_filter(facts))
+            opts["_notes"] = self._picture_notes(facts, tonemapped=tonemapped, sd_to_hd=bool(sd))
             cmd = [
                 ffmpeg, "-hide_banner", "-i", inp,
                 "-map", "0:v:0", "-map", "0:a?", "-map_metadata", "0",
                 "-vf", vf,
                 *self._video_encoder_args(opts["codec"].get(), opts["crf"].get(), "medium"),
+                *(self._SDR_TAGS if tonemapped else []),
             ]
             ext = os.path.splitext(out)[1].lower()
             if not is_h264 and ext in (".mp4", ".m4v", ".mov"):
@@ -5370,33 +5997,14 @@ class FFmpegToolkit(ctk.CTk, *((TkinterDnD.DnDWrapper,) if TkinterDnD else ())):
         probe_cache = {}
         scan_state = {"generation": 0}
 
-        log_box = ctk.CTkTextbox(parent, font=ctk.CTkFont(family=MONO_FONT, size=12))
+        log_box = ctk.CTkTextbox(parent, font=ctk.CTkFont(family="Consolas", size=12))
         self._add_log_context_menu(log_box)
 
-        _source_card, source_body = dashboard_card(parent, "Source")
-        r1 = ctk.CTkFrame(source_body, fg_color="transparent")
-        r1.pack(fill="x", pady=(0, 4))
-        ctk.CTkLabel(r1, text="Source Folder:", width=110, anchor="w").pack(side="left")
-        folder_ent = ctk.CTkEntry(r1, placeholder_text="Browse -- scans automatically...")
-        folder_ent.pack(side="left", fill="x", expand=True, padx=(0, 5))
+        # 11.6: the Source / Output Folder are the global Files bar's (folder mode).
+        folder_ent = self._global_folder
+        self._register_files_tool("folder", subfolder="PRORES", on_folder=lambda: scan())
 
-        def browse_folder():
-            init_dir = folder_ent.get().strip() or None
-            p = self._ask_folder_with_preview(initial_dir=init_dir, title="Select Source Folder")
-            if p:
-                folder_ent.delete(0, "end")
-                folder_ent.insert(0, p)
-                parent.after(150, scan)
-
-        def dropped_folder(p):
-            folder_ent.delete(0, "end")
-            folder_ent.insert(0, p)
-            parent.after(150, scan)
-
-        self._make_drop_target(folder_ent, dropped_folder, folder=True)
-
-        ctk.CTkButton(r1, text="Browse", width=80, command=browse_folder).pack(side="left")
-
+        _source_card, source_body = dashboard_card(parent, "Options")
         r2 = ctk.CTkFrame(source_body, fg_color="transparent")
         r2.pack(fill="x")
         self._prores_options_row(r2, opts, label_width=110)
@@ -5444,9 +6052,10 @@ class FFmpegToolkit(ctk.CTk, *((TkinterDnD.DnDWrapper,) if TkinterDnD else ())):
         self._log_with_info_icon(log_box, (
             "ℹ️  Batch ProRes Export\n"
             "Converts every selected video in a folder to Apple ProRes, using the same settings as ProRes Export.\n"
-            "Converted files are saved into a PRORES subfolder as <name> [prores].mov.\n\n"
+            "Converted files are saved as <name> [prores].mov in the Output Folder above -- a PRORES\n"
+            "subfolder of the source folder unless you choose another.\n\n"
             + self._PRORES_HELP_OPTIMISATIONS +
-            "1. Click Browse and pick the folder -- its video files are listed below with checkboxes,\n"
+            "1. Click Browse beside Source Folder and pick the folder -- its video files are listed below with checkboxes,\n"
             "   along with each file's length and estimated ProRes size\n"
             "2. Tick/untick individual files\n"
             "3. Choose the Profile, HDR handling and Frame rate\n"
@@ -5588,8 +6197,7 @@ class FFmpegToolkit(ctk.CTk, *((TkinterDnD.DnDWrapper,) if TkinterDnD else ())):
             if not self._ffmpeg_path or not os.path.isfile(self._ffmpeg_path):
                 self._log(log_box, "Error: ffmpeg not found. Set its location in Settings.\n")
                 return
-            folder = folder_ent.get().strip()
-            out_dir = os.path.join(folder, "PRORES")
+            out_dir = self._batch_output_dir()  # 11.6: the Files bar's Output Folder
             total_size = sum(file_estimate(f)[0] or 0 for f in selected)
             if not self._prores_space_ok(out_dir, total_size, what="this batch"):
                 self._log(log_box, "Cancelled.\n")
@@ -5635,6 +6243,7 @@ class FFmpegToolkit(ctk.CTk, *((TkinterDnD.DnDWrapper,) if TkinterDnD else ())):
                     cmd[1:1] = ["-v", "error", "-nostats", "-progress", "pipe:1"]
 
                     set_status(f"[{i}/{count}] {os.path.basename(inp)} -- starting...", (i - 1) / count)
+                    cmd, kwargs = quick_pc(cmd, SUBPROCESS_WINDOW_KWARGS, self._settings.get("keep_pc_quick", True))
                     try:
                         proc = subprocess.Popen(
                             cmd,
@@ -5642,8 +6251,9 @@ class FFmpegToolkit(ctk.CTk, *((TkinterDnD.DnDWrapper,) if TkinterDnD else ())):
                             stderr=subprocess.STDOUT,
                             universal_newlines=True,
                             errors="replace",
-                            **SUBPROCESS_WINDOW_KWARGS
+                            **kwargs
                         )
+                        full_speed(proc)  # full speed even with the window behind another
                         self._active_process = proc
                         speed = ""
                         for line in proc.stdout:
@@ -5702,8 +6312,7 @@ class FFmpegToolkit(ctk.CTk, *((TkinterDnD.DnDWrapper,) if TkinterDnD else ())):
             threading.Thread(target=worker, daemon=True).start()
 
         run_btn.configure(command=convert_selected)
-        # A pasted/typed folder path scans on Enter too, not only via Browse.
-        folder_ent.bind("<Return>", lambda _e: scan())
+        # (A typed Source Folder scans on Enter: the Files bar does that.)
 
     @staticmethod
     def _remove_partial(path):
@@ -6659,7 +7268,11 @@ class FFmpegToolkit(ctk.CTk, *((TkinterDnD.DnDWrapper,) if TkinterDnD else ())):
                     return
                 cmd = [self._ffmpeg_path, "-hide_banner", "-ss", f"{seconds:.3f}", "-i", input_path,
                        "-frames:v", "1"]
-                if path.lower().endswith((".jpg", ".jpeg")):
+                is_jpeg = path.lower().endswith((".jpg", ".jpeg"))
+                vf = self._picture_filters(self._picture_facts_for(input_path), jpeg=is_jpeg)
+                if vf:
+                    cmd += ["-vf", vf]  # the colours as players show them
+                if is_jpeg:
                     cmd += ["-q:v", "2"]
                 cmd += ["-update", "1", path, "-y"]
                 state["saving_frame"] = True
@@ -6749,10 +7362,12 @@ class FFmpegToolkit(ctk.CTk, *((TkinterDnD.DnDWrapper,) if TkinterDnD else ())):
                     return
                 state["request_id"] += 1
                 request_id = state["request_id"]
+                vf = self._picture_filters(self._picture_facts_for(input_path),
+                                           jpeg=state["preview_path"].lower().endswith(".jpg"))
                 cmd = [
                     self._ffmpeg_path, "-hide_banner", "-y",
                     "-ss", self._format_seconds_as_timecode(seconds),
-                    "-i", input_path, "-frames:v", "1", "-update", "1",
+                    "-i", input_path, "-frames:v", "1", *(["-vf", vf] if vf else []), "-update", "1",
                     "-sws_flags", "accurate_rnd+spline", state["preview_path"],
                 ]
 
@@ -7126,10 +7741,13 @@ class FFmpegToolkit(ctk.CTk, *((TkinterDnD.DnDWrapper,) if TkinterDnD else ())):
             def worker():
                 timecode_str = self._format_seconds_as_timecode(seconds)
                 preview_path = state["preview_path"]
+                vf = self._picture_filters(self._picture_facts_for(input_path),
+                                           jpeg=preview_path.lower().endswith(".jpg"))
                 cmd = [
                     self._ffmpeg_path, "-hide_banner", "-y",
                     "-ss", timecode_str, "-i", input_path,
                     "-frames:v", "1",
+                    *(["-vf", vf] if vf else []),
                     "-update", "1",
                     "-sws_flags", "accurate_rnd+spline",
                     preview_path,
@@ -7257,11 +7875,15 @@ class FFmpegToolkit(ctk.CTk, *((TkinterDnD.DnDWrapper,) if TkinterDnD else ())):
                 fast_seek = 0.0
                 precise_seek = requested_seconds
 
+            facts = self._picture_facts_for(inp)
+            vf = self._picture_filters(facts, jpeg=out.lower().endswith((".jpg", ".jpeg")))
+            opts["_notes"] = self._picture_notes(facts, tonemapped=bool(self._tonemap_filter(facts)))
             return [
                 ffmpeg, "-hide_banner",
                 "-ss", self._format_seconds_as_timecode(fast_seek), "-i", inp,
                 "-ss", self._format_seconds_as_timecode(precise_seek),
                 "-frames:v", "1",
+                *(["-vf", vf] if vf else []),
                 "-update", "1",
                 "-sws_flags", "accurate_rnd+spline",
                 out, "-y"
@@ -7638,6 +8260,10 @@ class FFmpegToolkit(ctk.CTk, *((TkinterDnD.DnDWrapper,) if TkinterDnD else ())):
                 opts["_subtitle_streams"] = [
                     s for s in data.get("streams", []) if s.get("codec_type") == "subtitle"
                 ]
+                # Video streams (a cover picture is one, marked attached_pic) and MKV
+                # attachments (e.g. subtitle fonts), for MKV saves (see cover_args).
+                opts["_video_streams"] = [s for s in data.get("streams", []) if s.get("codec_type") == "video"]
+                opts["_attachments"] = sum(1 for s in data.get("streams", []) if s.get("codec_type") == "attachment")
                 fill_subtitle_list()
                 if opts["_subtitle_streams"]:
                     subs_frame.pack(fill="x", pady=(0, 4), after=mix_frame)
@@ -7829,6 +8455,69 @@ class FFmpegToolkit(ctk.CTk, *((TkinterDnD.DnDWrapper,) if TkinterDnD else ())):
             dropped = set(opts.get("_drop_subtitles") or ())
             return [i for i in ticked_subtitles(opts) if i not in dropped]
 
+        def aac_rate(channels):
+            """AAC bitrate (kb/s) for a track with this many channels: mono 128,
+            stereo 256 (as before), surround up to 5.1 448, 7.1 512. A flat
+            256k was too little for 5.1 kept as 5.1. (From Little Freddy 2.0.)"""
+            try:
+                channels = int(channels)
+            except (TypeError, ValueError):
+                channels = 2
+            return 128 if channels <= 1 else 256 if channels == 2 else 448 if channels <= 6 else 512
+
+        def aac_rates(opts):
+            """[(channels, kb/s)] for each sound track in the new file, in order:
+            the channels it will have (2 with Stereo Downmix)."""
+            tracks = opts.get("_audio_tracks", [])
+            selection = opts.get("track", ALL_TRACKS_LABEL)
+            selection = selection.get() if hasattr(selection, "get") else selection
+            if selection != ALL_TRACKS_LABEL and tracks:
+                index = int(selection.split(":")[0].replace("Track", "").strip())
+                tracks = tracks[index:index + 1]
+            stereo = opts["channels"].get() == "Stereo Downmix (Clear Dialogue)"
+            return [(2 if stereo else t.get("channels"), aac_rate(2 if stereo else t.get("channels")))
+                    for t in (tracks or [{}])]
+
+        def is_cover(stream):
+            return bool((stream.get("disposition") or {}).get("attached_pic"))
+
+        def cover_file(inp, stream, n):
+            """A cover picture copied out of the video into a temporary file."""
+            ext = ".png" if stream.get("codec_name") == "png" else ".jpg"
+            path = os.path.join(tempfile.gettempdir(), f"fft_cover_{os.getpid()}_{n}{ext}")
+            try:
+                subprocess.run([self._ffmpeg_path, "-hide_banner", "-v", "error", "-i", inp,
+                                "-map", f"0:{stream['index']}", "-c", "copy", "-frames:v", "1", "-update", "1",
+                                path, "-y"], capture_output=True, timeout=30, **SUBPROCESS_WINDOW_KWARGS)
+            except (OSError, subprocess.SubprocessError):
+                return None
+            if not os.path.isfile(path) or not os.path.getsize(path):
+                return None
+            self._temp_covers.add(path)
+            return path
+
+        def cover_args(inp, opts):
+            """MKV only: keep the cover art and any other attachments (e.g. the
+            fonts styled subtitles use). A cover is copied out into a small
+            picture file and attached to the new MKV as an attachment named
+            e.g. cover.jpg, the way Kodi, Plex and MKVToolNix expect: copying it
+            across as a stream made it a second video track. (From Little Freddy 2.0.)"""
+            attachments = opts.get("_attachments", 0)
+            args = ["-map", "0:t?"] if attachments else []
+            n = attachments  # the new attachments come after the copied ones
+            for k, stream in enumerate([s for s in opts.get("_video_streams", []) if is_cover(s)], 1):
+                picture = cover_file(inp, stream, k)
+                if not picture:
+                    continue
+                png = picture.endswith(".png")
+                tags = stream.get("tags", {}) or {}
+                name = tags.get("filename") or f"cover{k if k > 1 else ''}.{'png' if png else 'jpg'}"
+                mimetype = tags.get("mimetype") or ("image/png" if png else "image/jpeg")
+                args += ["-attach", picture, f"-metadata:s:t:{n}", f"filename={name}",
+                         f"-metadata:s:t:{n}", f"mimetype={mimetype}"]
+                n += 1
+            return args
+
         def cmd_builder(ffmpeg, inp, out, opts):
             if opts["mode"].get() == "Dynamic Normaliser":
                 af = "dynaudnorm"
@@ -7840,7 +8529,15 @@ class FFmpegToolkit(ctk.CTk, *((TkinterDnD.DnDWrapper,) if TkinterDnD else ())):
                 # heard (downmixing afterwards left it several dB quieter).
                 af = "aformat=channel_layouts=stereo," + af
 
-            cmd = [ffmpeg, "-i", inp, "-map", "0:v", "-c:v", "copy"]
+            mkv = CONTAINER_FORMATS[opts["format"].get()] == ".mkv"
+            videos = opts.get("_video_streams")
+            if mkv and videos:
+                # Only the main picture as a video track; covers become attachments (cover_args).
+                main = next((k for k, s in enumerate(videos) if not is_cover(s)), None)
+                cmd = [ffmpeg, "-i", inp] + (["-map", f"0:v:{main}"] if main is not None else []) + ["-c:v", "copy"]
+            else:
+                # MP4 / MOV keep a cover as their own cover picture when it's copied with the video.
+                cmd = [ffmpeg, "-i", inp, "-map", "0:v", "-c:v", "copy"]
 
             selection = opts.get("track", ALL_TRACKS_LABEL)
             selection = selection.get() if hasattr(selection, "get") else selection
@@ -7868,7 +8565,10 @@ class FFmpegToolkit(ctk.CTk, *((TkinterDnD.DnDWrapper,) if TkinterDnD else ())):
             if opts["codec"].get() == "PCM (Resolve/Editing)":
                 cmd.extend(["-c:a", "pcm_s16le"])
             else:
-                cmd.extend(["-c:a", "aac", "-b:a", "256k"])
+                # Each track its own bitrate, by the channels it will have.
+                cmd.extend(["-c:a", "aac"])
+                for i, (_channels, rate) in enumerate(aac_rates(opts)):
+                    cmd.extend([f"-b:a:{i}", f"{rate}k"])
 
             kept = kept_subtitles(opts)
             if kept:
@@ -7878,6 +8578,8 @@ class FFmpegToolkit(ctk.CTk, *((TkinterDnD.DnDWrapper,) if TkinterDnD else ())):
                 cmd.extend(["-c:s", subtitle_codec])
             else:
                 cmd.append("-sn")
+            if mkv:
+                cmd.extend(cover_args(inp, opts))
             cmd.extend([out, "-y"])
             return cmd
 
@@ -7956,6 +8658,21 @@ class FFmpegToolkit(ctk.CTk, *((TkinterDnD.DnDWrapper,) if TkinterDnD else ())):
                          "left out: not supported by this format)")
             return text
 
+        def cover_lines(opts):
+            """The report's line about cover art and attachments, if the video has any."""
+            covers = sum(1 for s in opts.get("_video_streams", []) if is_cover(s))
+            attachments = opts.get("_attachments", 0)
+            if not covers and not attachments:
+                return []
+            what = ", ".join(bit for bit in (
+                f"{covers} cover picture{'s' if covers != 1 else ''}" if covers else "",
+                f"{attachments} attachment{'s' if attachments != 1 else ''} (e.g. fonts)" if attachments else "") if bit)
+            if CONTAINER_FORMATS[opts["format"].get()] == ".mkv":
+                return [f"  Cover art and attachments: {what}, kept (covers as MKV attachments)"]
+            kept = "the cover kept as the file's cover picture" if covers else ""
+            dropped = "attachments left out (only MKV can hold them)" if attachments else ""
+            return [f"  Cover art and attachments: {what}; " + "; ".join(b for b in (kept, dropped) if b)]
+
         def on_success(input_path, output_path, opts):
             log_box = opts.get("_log_box")
             try:
@@ -7975,11 +8692,15 @@ class FFmpegToolkit(ctk.CTk, *((TkinterDnD.DnDWrapper,) if TkinterDnD else ())):
                         which = (f"all {len(tracks)} tracks" if len(tracks) != 1 else "the only track")
                     else:
                         which = f"only {selection} (the other tracks left out)"
+                    codec = opts["codec"].get()
+                    if codec.startswith("AAC"):
+                        rates = [str(rate) for _channels, rate in aac_rates(opts)]
+                        codec += f" (AAC {' / '.join(rates)} kb/s)"
                     sound = [
                         f"  Sound: adjusted ({which})",
                         f"    Loudness Mode: {mode_desc}",
                         f"    Channels: {opts['channels'].get()}",
-                        f"    Output Codec: {opts['codec'].get()}",
+                        f"    Output Codec: {codec}",
                     ]
 
                 report_lines = [
@@ -7992,6 +8713,7 @@ class FFmpegToolkit(ctk.CTk, *((TkinterDnD.DnDWrapper,) if TkinterDnD else ())):
                     "",
                     "=== Changes Applied ===",
                     "  Picture: copied as it is (no re-encoding)",
+                    *cover_lines(opts),
                     *sound,
                     f"  Output Format: {opts['format'].get()}",
                     "  Subtitles: " + subtitles_report(opts),
@@ -8021,7 +8743,8 @@ class FFmpegToolkit(ctk.CTk, *((TkinterDnD.DnDWrapper,) if TkinterDnD else ())):
                 "  - A range of LUF settings to suit different listening environments including...\n"
                 "    -20 LUFS: Custom mid-ground balance. Excellent for older film dialogue preservation.\n"
                 "  - PCM Codec: Massive uncompressed files. Fixes missing audio timelines in Resolve instantly.\n"
-                "  - AAC Codec: Compact compressed streams. Highly recommended for Plex / Jellyfin servers.\n\n"
+                "  - AAC Codec: Compact compressed streams. Highly recommended for Plex / Jellyfin servers. "
+                "Each track gets a bitrate to suit its channels: mono 128k, stereo 256k, 5.1 448k, 7.1 512k.\n\n"
                 "Channels:\n"
                 "  - Stereo Downmix: Flattens multi-channel sound to a clean 2.0 space, pinning dialogue heavily to the front speakers.\n\n"
                 "Audio Track:\n"
@@ -8310,34 +9033,12 @@ class FFmpegToolkit(ctk.CTk, *((TkinterDnD.DnDWrapper,) if TkinterDnD else ())):
         )
 
     def _build_inspect_tab(self, parent):
-        _file_card, file_body = dashboard_card(parent, "File")
-        input_frame = ctk.CTkFrame(file_body, fg_color="transparent")
-        input_frame.pack(fill="x")
+        # 11.6: the file comes from the global Files bar (Input File only).
+        input_entry = self._global_input
+        self._register_files_tool("input", file_filters=VIDEO_FILTERS)
 
-        ctk.CTkLabel(input_frame, text="Input File:", width=80, anchor="w").pack(
-            side="left", padx=(0, 5)
-        )
-        input_entry = ctk.CTkEntry(input_frame, placeholder_text="Select file to inspect...")
-        input_entry.pack(side="left", fill="x", expand=True, padx=(0, 5))
-
-        def browse_input():
-            path = filedialog.askopenfilename(filetypes=VIDEO_FILTERS)
-            if path:
-                input_entry.delete(0, "end")
-                input_entry.insert(0, path)
-
-        def dropped_input(path):
-            input_entry.delete(0, "end")
-            input_entry.insert(0, path)
-
-        self._make_drop_target(input_entry, dropped_input)
-
-        ctk.CTkButton(input_frame, text="Browse", width=80, command=browse_input).pack(
-            side="left"
-        )
-
-        inspect_actions = ctk.CTkFrame(file_body, fg_color="transparent")
-        inspect_actions.pack(anchor="e", pady=(10, 0))
+        inspect_actions = ctk.CTkFrame(parent, fg_color="transparent")
+        inspect_actions.pack(anchor="center", pady=(0, 5))
 
         inspect_btn = AccentButton(inspect_actions, text="Inspect", width=150)
         inspect_btn.pack(side="left", padx=(0, 6))
@@ -8352,7 +9053,7 @@ class FFmpegToolkit(ctk.CTk, *((TkinterDnD.DnDWrapper,) if TkinterDnD else ())):
         progress.pack(fill="x", padx=4, pady=(2, 8))
         progress.set(0)
 
-        log_box = ctk.CTkTextbox(parent, font=ctk.CTkFont(family=MONO_FONT, size=12))
+        log_box = ctk.CTkTextbox(parent, font=ctk.CTkFont(family="Consolas", size=12))
         log_box.pack(fill="both", expand=True)
         log_box.configure(state="disabled")
         self._add_log_context_menu(log_box)
@@ -8493,56 +9194,19 @@ class FFmpegToolkit(ctk.CTk, *((TkinterDnD.DnDWrapper,) if TkinterDnD else ())):
             ("All files", "*.*"),
         ]
 
-        _files_card, files_body = dashboard_card(parent, "Files")
-        input_frame = ctk.CTkFrame(files_body, fg_color="transparent")
-        input_frame.pack(fill="x", pady=(0, 5))
-        ctk.CTkLabel(input_frame, text="Input File:", width=80, anchor="w").pack(
-            side="left", padx=(0, 5)
-        )
-        input_entry = ctk.CTkEntry(input_frame, placeholder_text="Select input file...")
-        input_entry.pack(side="left", fill="x", expand=True, padx=(0, 5))
-
-        def browse_input():
-            init_dir = self._get_initial_dir()
-            path = filedialog.askopenfilename(
-                filetypes=file_filters, initialdir=init_dir if init_dir else None
-            )
-            if path:
-                self._remember_folder(path)
-                input_entry.delete(0, "end")
-                input_entry.insert(0, path)
-
-        def dropped_input(path):
-            self._remember_folder(path)
-            input_entry.delete(0, "end")
-            input_entry.insert(0, path)
-
-        self._make_drop_target(input_entry, dropped_input)
-
-        ctk.CTkButton(input_frame, text="Browse", width=80, command=browse_input).pack(
-            side="left"
-        )
-
-        output_frame = ctk.CTkFrame(files_body, fg_color="transparent")
-        output_frame.pack(fill="x")
-        ctk.CTkLabel(output_frame, text="Output File:", width=80, anchor="w").pack(
-            side="left", padx=(0, 5)
-        )
-        output_entry = ctk.CTkEntry(output_frame, placeholder_text="Select output file...")
-        output_entry.pack(side="left", fill="x", expand=True, padx=(0, 5))
-
-        def browse_output():
-            path = filedialog.asksaveasfilename(filetypes=file_filters)
-            if path:
-                output_entry.delete(0, "end")
-                output_entry.insert(0, path)
-
-        ctk.CTkButton(output_frame, text="Browse", width=80, command=browse_output).pack(
-            side="left"
+        # 11.6: the files come from the global Files bar; the output is
+        # suggested as "<name> [custom].<ext>" and can be changed there.
+        input_entry = self._global_input
+        output_entry = self._global_output
+        self._register_files_tool(
+            "file",
+            namer=lambda inp: self._suffixed_output(inp, "_custom"),
+            file_filters=file_filters,
+            output_filetypes=file_filters,
         )
 
         _cmd_card, cmd_body = dashboard_card(parent, "Command")
-        cmd_box = ctk.CTkTextbox(cmd_body, height=80, font=ctk.CTkFont(family=MONO_FONT, size=12))
+        cmd_box = ctk.CTkTextbox(cmd_body, height=80, font=ctk.CTkFont(family="Consolas", size=12))
         cmd_box.pack(fill="x")
         cmd_box.insert("1.0", "ffmpeg.exe -i <input> -c copy -y <output>")
 
@@ -8562,7 +9226,7 @@ class FFmpegToolkit(ctk.CTk, *((TkinterDnD.DnDWrapper,) if TkinterDnD else ())):
         progress.pack(fill="x", padx=4, pady=(2, 8))
         progress.set(0)
 
-        log_box = ctk.CTkTextbox(parent, font=ctk.CTkFont(family=MONO_FONT, size=12))
+        log_box = ctk.CTkTextbox(parent, font=ctk.CTkFont(family="Consolas", size=12))
         log_box.pack(fill="both", expand=True)
         log_box.configure(state="disabled")
         self._add_log_context_menu(log_box)
@@ -8648,41 +9312,20 @@ class FFmpegToolkit(ctk.CTk, *((TkinterDnD.DnDWrapper,) if TkinterDnD else ())):
         }
         SEP = "=" * 52
 
-        log_box = ctk.CTkTextbox(parent, font=ctk.CTkFont(family=MONO_FONT, size=12))
+        log_box = ctk.CTkTextbox(parent, font=ctk.CTkFont(family="Consolas", size=12))
         self._add_log_context_menu(log_box)
 
-        _source_card, source_body = dashboard_card(parent, "Source")
+        # 11.6: the Source / Output Folder are the global Files bar's (folder mode).
+        folder_ent = self._global_folder
+        self._register_files_tool("folder", subfolder="CONVERTED", on_folder=lambda: scan())
+
+        _source_card, source_body = dashboard_card(parent, "Options")
         r1 = ctk.CTkFrame(source_body, fg_color="transparent")
         r1.pack(fill="x", pady=(0, 4))
         ctk.CTkLabel(r1, text="Input Format:", width=110, anchor="w").pack(side="left")
         in_fmt = ctk.StringVar(value="WAV")
         ctk.CTkOptionMenu(r1, values=FORMATS, variable=in_fmt, width=120,
                           command=lambda v: parent.after(150, scan)).pack(side="left")
-
-        r2 = ctk.CTkFrame(source_body, fg_color="transparent")
-        r2.pack(fill="x", pady=4)
-        ctk.CTkLabel(r2, text="Source Folder:", width=110, anchor="w").pack(side="left")
-        folder_ent = ctk.CTkEntry(r2, placeholder_text="Browse -- scans automatically...")
-        folder_ent.pack(side="left", fill="x", expand=True, padx=(0, 5))
-
-        def browse_folder():
-            init_dir = folder_ent.get().strip() or None
-            p = self._ask_folder_with_preview(
-                initial_dir=init_dir, title="Select Source Folder"
-            )
-            if p:
-                folder_ent.delete(0, "end")
-                folder_ent.insert(0, p)
-                parent.after(150, scan)
-
-        def dropped_folder(p):
-            folder_ent.delete(0, "end")
-            folder_ent.insert(0, p)
-            parent.after(150, scan)
-
-        self._make_drop_target(folder_ent, dropped_folder, folder=True)
-
-        ctk.CTkButton(r2, text="Browse", width=80, command=browse_folder).pack(side="left")
 
         r3 = ctk.CTkFrame(source_body, fg_color="transparent")
         r3.pack(fill="x")
@@ -8726,12 +9369,13 @@ class FFmpegToolkit(ctk.CTk, *((TkinterDnD.DnDWrapper,) if TkinterDnD else ())):
         self._log_with_info_icon(log_box, (
             "ℹ️  Batch Audio Convert\n"
             "Converts all audio files of a chosen format in a folder to a new format.\n"
-            "Converted files are saved into a CONVERTED subfolder.\n\n"
+            "Converted files are saved in the Output Folder above -- a CONVERTED subfolder of the\n"
+            "source folder unless you choose another.\n\n"
             "Optimisations Applied:\n"
             "  - Case-Insensitive Path Scanning: Resolves duplicate asset detection bugs on Windows systems.\n"
             "  - Live Log Pipelines: Subprocess executions now output rendering frame progress markers interactively.\n\n"
             "1. Choose input audio format\n"
-            "2. Click Browse -- the folder picker lists both subfolders and files as you navigate, so you can "
+            "2. Click Browse beside Source Folder -- the folder picker lists both subfolders and files as you navigate, so you can "
             "see what's actually in each folder, then click \"Select This Folder\" at any point (no need to "
             "click a specific file) -- the folder is then scanned automatically and matching files are listed "
             "below with checkboxes\n"
@@ -8811,10 +9455,9 @@ class FFmpegToolkit(ctk.CTk, *((TkinterDnD.DnDWrapper,) if TkinterDnD else ())):
             selected = [f for f in files if file_vars.get(f) and file_vars[f].get()]
             if not selected:
                 return
-            folder = folder_ent.get().strip()
             fmt = out_fmt.get()
             ext = EXT[fmt]
-            out_dir = os.path.join(folder, "CONVERTED")
+            out_dir = self._batch_output_dir()  # 11.6: the Files bar's Output Folder
             os.makedirs(out_dir, exist_ok=True)
             args = list(CODEC[fmt])
             self._abort_event.clear()
@@ -8850,6 +9493,7 @@ class FFmpegToolkit(ctk.CTk, *((TkinterDnD.DnDWrapper,) if TkinterDnD else ())):
                     # stdout must be drained continuously or ffmpeg blocks once the pipe buffer fills.
                     cmd = [self._ffmpeg_path, "-v", "error", "-nostats", "-progress", "pipe:1",
                            "-hide_banner", "-i", inp] + args + [outp, "-y"]
+                    cmd, kwargs = quick_pc(cmd, SUBPROCESS_WINDOW_KWARGS, self._settings.get("keep_pc_quick", True))
                     try:
                         proc = subprocess.Popen(
                             cmd,
@@ -8857,8 +9501,9 @@ class FFmpegToolkit(ctk.CTk, *((TkinterDnD.DnDWrapper,) if TkinterDnD else ())):
                             stderr=subprocess.STDOUT,
                             universal_newlines=True,
                             errors="replace",
-                            **SUBPROCESS_WINDOW_KWARGS
+                            **kwargs
                         )
+                        full_speed(proc)  # full speed even with the window behind another
                         self._active_process = proc
                         for line in proc.stdout:
                             line = line.strip()
@@ -8987,6 +9632,23 @@ class FFmpegToolkit(ctk.CTk, *((TkinterDnD.DnDWrapper,) if TkinterDnD else ())):
             prefs_body, text="Show welcome screen at startup", variable=self._show_splash_var
         ).pack(anchor="w")
 
+        # 11.5 (from Little Freddy 2.6): saved straight away, like Freddy's.
+        quick_var = ctk.BooleanVar(value=bool(self._settings.get("keep_pc_quick", True)))
+
+        def save_quick(*_args):
+            self._settings["keep_pc_quick"] = quick_var.get()
+            self._save_settings()
+
+        quick_var.trace_add("write", save_quick)
+        quick = ctk.CTkCheckBox(
+            prefs_body, text="Keep the PC quick while converting (FFmpeg gives way and leaves some cores free)",
+            variable=quick_var)
+        quick.pack(anchor="w", pady=(8, 0))
+        CTkToolTip(quick, "Conversions run at low priority, and FFmpeg uses "
+                          f"{ffmpeg_threads()} of this PC's {os.cpu_count() or 2} threads, so other programs "
+                          "stay quicker. Jobs with heavy filters are just as fast; plain ones take about a "
+                          "fifth longer. Untick for full speed. Saved straight away.")
+
         def save_settings():
             self._settings["default_output_folder"] = folder_entry.get().strip()
             self._settings["remember_last_folder"] = remember_var.get()
@@ -9036,7 +9698,7 @@ class FFmpegToolkit(ctk.CTk, *((TkinterDnD.DnDWrapper,) if TkinterDnD else ())):
     def _add_log_context_menu(self, log_box):
         menu = self._dark_menu()
         menu.add_command(
-            label=f"Launch Log Info with {TEXT_EDITOR_NAME.upper()}",
+            label="Launch Log Info with NOTEPAD",
             command=lambda: self._open_log_in_notepad(log_box),
         )
         menu.add_separator()
@@ -9091,6 +9753,9 @@ class FFmpegToolkit(ctk.CTk, *((TkinterDnD.DnDWrapper,) if TkinterDnD else ())):
 
     def _exec_ffmpeg_command(self, cmd, log_box, expect_error=False):
         try:
+            # Keep the PC quick (Settings, 11.5): capped before it's logged, so the
+            # log shows what really ran.
+            cmd, kwargs = quick_pc(cmd, SUBPROCESS_WINDOW_KWARGS, self._settings.get("keep_pc_quick", True))
             self._log_running_cmd(log_box, cmd)
             self._last_run_suspected_old_ffmpeg = False
 
@@ -9100,8 +9765,9 @@ class FFmpegToolkit(ctk.CTk, *((TkinterDnD.DnDWrapper,) if TkinterDnD else ())):
                 stderr=subprocess.STDOUT,
                 universal_newlines=True,
                 errors="replace",
-                **SUBPROCESS_WINDOW_KWARGS
+                **kwargs
             )
+            full_speed(process)  # full speed even with the window behind another
             self._active_process = process
 
             for line in process.stdout:
