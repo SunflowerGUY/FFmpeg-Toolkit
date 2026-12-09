@@ -1,6 +1,6 @@
 # FFmpeg Toolkit 🎬🔧
 
-**Version 11.7** (Windows) — 9 December 2026 · **11.5-L** (Linux) — 14 November 2026
+**Version 11.7** (Windows) / **11.7-L** (Linux) — 9 December 2026
 
 A Vibe Coded, feature-rich, dark-themed desktop GUI for [FFmpeg](https://ffmpeg.org) built with Python and CustomTkinter, for **Windows** and **Linux**.
 Designed for content creators who work with audio editors and video editors such as [DaVinci Resolve](https://www.blackmagicdesign.com/products/davinciresolve) — fix, convert, inspect and process video files without touching the command line.
@@ -16,11 +16,11 @@ Designed for content creators who work with audio editors and video editors such
 
 ## 🆕 What's new in 11.7
 
-- **About and "Buy us a coffee" in one window** — **Help → About FFmpeg Toolkit ☕** now has a coffee card, with a coffee cup picture and the PayPal link, built in. The separate Support window is gone. *(Windows)*
+- **About and "Buy us a coffee" in one window** — **Help → About FFmpeg Toolkit ☕** now has a coffee card, with a coffee cup picture and the PayPal link, built in. The separate Support window is gone.
 
 ## 🆕 What's new in 11.6
 
-- **One Files bar for every tool** — instead of an Input File and Output File box in every tool, there is now one **Files** bar above them all. Choose (or drop) a video once, then click from tool to tool: each tool picks it up, and the **Output File** is named for the tool you're on (`Holiday [proxy].mov`, `Holiday [720p].mp4` …). *(Windows)*
+- **One Files bar for every tool** — instead of an Input File and Output File box in every tool, there is now one **Files** bar above them all. Choose (or drop) a video once, then click from tool to tool: each tool picks it up, and the **Output File** is named for the tool you're on (`Holiday [proxy].mov`, `Holiday [720p].mp4` …).
   - A name you type or browse to is kept while you stay on that tool, and comes back when you return to it.
   - Choose a different folder for the output, and the other tools save there too (for the same input file).
   - **Batch ProRes Export** and **Batch Audio Convert** turn the bar into **Folders**: **Source Folder** (it starts as your input file's folder, and is scanned straight away) and a new **Output Folder** — the `PRORES` or `CONVERTED` subfolder, as before, unless you choose another.
@@ -29,8 +29,6 @@ Designed for content creators who work with audio editors and video editors such
 ## 🆕 What's new in 11.5
 
 - **Keep the PC quick while converting** — a new tick box in Settings, on by default. FFmpeg runs at low priority and uses only 60% of the processor's threads (12 of 20 on an i7-12700F, 5 of 8 on a 4-core laptop), so other programs stay usable while a job runs. Jobs with heavy filters are just as fast; plain ones take about a fifth longer. Untick it for full speed.
-
-> The Linux version is at **11.5-L**: the 11.6 and 11.7 changes are in the Windows version only, for now.
 
 ## 🆕 What's new in 11.4
 
@@ -125,7 +123,7 @@ See the [Changelog](#-changelog) for the details, including the 9.3 fixes.
 
 ## ✨ Features
 
-> 📂 One **Files** bar sits above every tool (Windows): choose or drag a video onto its **Input File** box once, and every tool uses it. On the two batch tools it becomes **Source Folder** and **Output Folder**.
+> 📂 One **Files** bar sits above every tool: choose or drag a video onto its **Input File** box once, and every tool uses it. On the two batch tools it becomes **Source Folder** and **Output Folder**.
 >
 > 🖱️ The sidebar scrolls vertically — if the window is smaller than the full tool list, a scrollbar appears so every item stays reachable.
 
@@ -230,7 +228,7 @@ Everything for Linux is in the **`TK LINUX PACKAGE`** folder.
    ./run.sh
    ```
 
-**Updating an existing Linux install:** copy the new `ffmpeg_toolkit_v11-5-L.py` into the folder — no reinstall needed. `run.sh` always starts the highest-numbered version, and the title bar shows which one is running (e.g. **11.5-L**).
+**Updating an existing Linux install:** copy the new `ffmpeg_toolkit_v11-7-L.py` into the folder — no reinstall needed. From 11.7-L, copy `jj_about_coffee_ctk.py` and `cup-of-coffee.png` across too (once): Help → About needs them. `run.sh` always starts the highest-numbered version, and the title bar shows which one is running (e.g. **11.7-L**).
 
 See [`TK LINUX PACKAGE/README.txt`](TK%20LINUX%20PACKAGE/README.txt) for troubleshooting, uninstalling and building an optional stand-alone Linux program.
 
@@ -253,7 +251,9 @@ FFmpeg-Toolkit/
 ├── assets/                      # Source artwork for icons embedded in the code, and the coffee cup picture
 ├── screenshots/                 # Images used in this README
 └── TK LINUX PACKAGE/
-    ├── ffmpeg_toolkit_v11-5-L.py # The app (Linux)
+    ├── ffmpeg_toolkit_v11-7-L.py # The app (Linux)
+    ├── jj_about_coffee_ctk.py   # The coffee card in Help > About
+    ├── cup-of-coffee.png        # Its coffee cup picture
     ├── install.sh               # One-time installer
     ├── run.sh                   # Launcher (always runs the newest version)
     ├── tk_app_icon.png          # Menu / desktop icon
@@ -292,10 +292,10 @@ GitHub: [github.com/SunflowerGUY](https://github.com/SunflowerGUY)
 
 ## 📝 Changelog
 
-**v11.7 (Windows)** — 9 December 2026
+**v11.7 (Windows) / v11.7-L (Linux)** — 9 December 2026
 - **Help > About with the coffee card built in** (the JJ About and Coffee component, `jj_about_coffee_ctk.py`): the About window keeps the app's logo, version, GitHub link, *Powered by FFmpeg* thanks and the welcome-screen tick box, and gains the "Buy us a coffee" card: the coffee cup (`cup-of-coffee.png`; clicking it opens the link too), the support words and the PayPal link. The separate **Support FFmpeg Toolkit ☕** window and its menu line are gone; the menu reads **About FFmpeg Toolkit ☕…**. The cup is packed into the EXE (`build.bat` and the spec add `cup-of-coffee.png`); from source it's read from `assets/`, and a missing cup is simply left out.
 
-**v11.6 (Windows)** — 9 December 2026
+**v11.6 (Windows) / v11.6-L (Linux)** — 9 December 2026
 - **One global Files bar** (`_build_global_files_bar`) above every tool, replacing the Input File / Output File boxes each tool had. Each tool registers with the bar as it's built (`_register_files_tool`): *file* tools (Input + Output File), *input* (Inspect File: Input File only) and *folder* (the two batch tools). Settings hides the bar.
 - **Output names per tool**: the Output File is regenerated for the tool you switch to. A typed or browsed name is kept while you stay on the tool and put back when you return. An output in a different folder from the suggested name sets that folder for every tool's name, for that input file. Custom Command now suggests `<name> [custom].<ext>`.
 - **Loaded once per tool**: a tool loads a new input file (probe, preview, tracks) when it's shown, not every tool at once. Returning to a tool that already has the file loaded keeps its state (trim points, preview). A probe that finishes after you've moved to another tool no longer changes the Output File.

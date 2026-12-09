@@ -19,6 +19,7 @@ import tkinter as tk
 import customtkinter as ctk
 from tkinter import filedialog, messagebox, Menu, ttk
 from PIL import Image as PilImage, ImageChops, ImageDraw, ImageTk
+import jj_about_coffee_ctk as about
 
 # Drag and drop (a file dropped on an input box opens it) needs the tkinterdnd2
 # add-on; without it the Toolkit works as before, just without drops.
@@ -28,8 +29,8 @@ except ImportError:
     TkinterDnD = DND_FILES = None
 
 
-APP_VERSION = "11.5-L"
-BUILD_DATE = "14 November 2026"
+APP_VERSION = "11.7-L"
+BUILD_DATE = "9 December 2026"
 
 # ---------------------------------------------------------------- dashboard look
 # Palette from JJ's Battery Health Analyser (ui_theme.py), so the apps match.
@@ -676,9 +677,21 @@ FFMPEG_BINARY_NAME = "ffmpeg.exe" if sys.platform == "win32" else "ffmpeg"
 FFPROBE_BINARY_NAME = "ffprobe.exe" if sys.platform == "win32" else "ffprobe"
 FFPLAY_BINARY_NAME = "ffplay.exe" if sys.platform == "win32" else "ffplay"
 EASTER_EGG_VIDEO = "Ffffreddy.mp4"  # loose file shipped next to the app
-# Help > Support and the coffee link in Help > About (from coffee_support.py).
-DONATE_URL = "https://paypal.me/jellyjazzsoftware"
-COFFEE = "#f57c00"      # the orange coffee link, and links when hovered
+# 11.7: the "Buy us a coffee" card in Help > About is the JJ About and Coffee
+# component (jj_about_coffee_ctk.py, beside this script).
+COFFEE = "#f57c00"      # links turn this orange when hovered
+
+
+def coffee_cup_path():
+    """cup-of-coffee.png: packed into the EXE, or (from the script) in the
+    ARTWORK folder here, or the assets folder in the GitHub copy, or beside
+    the script (the Linux package)."""
+    for folder in ("", "ARTWORK", "assets"):
+        path = about.resource_path("cup-of-coffee.png", dev_folder=folder)
+        if os.path.isfile(path):
+            return path
+    return None
+
 
 # Fonts and the log viewer's name differ by platform: Consolas / Segoe UI and
 # Notepad only exist on Windows, and Tk silently swaps a missing font for a
@@ -1634,6 +1647,8 @@ class FFmpegToolkit(ctk.CTk, *((TkinterDnD.DnDWrapper,) if TkinterDnD else ())):
 
     def _set_operation_running(self, running):
         self._operation_running = running
+        for button in getattr(self, "_files_buttons", ()):
+            button.configure(state="disabled" if running else "normal")
         if running:
             for btn in self._nav_buttons.values():
                 btn.configure(state="disabled")
@@ -1863,10 +1878,9 @@ class FFmpegToolkit(ctk.CTk, *((TkinterDnD.DnDWrapper,) if TkinterDnD else ())):
         add_menu("Operations", operations_menu, "o")
 
         help_menu = self._dark_menu()
-        help_menu.add_command(label="About FFmpeg Toolkit", underline=0,
+        # 11.7: About and the coffee support are one window (JJ About and Coffee).
+        help_menu.add_command(label="About FFmpeg Toolkit  ☕…", underline=0,
                               command=lambda: self.after(10, self._show_about_dialog))
-        help_menu.add_command(label="Support FFmpeg Toolkit ☕…", underline=0,
-                              command=lambda: self.after(10, self._show_support_dialog))
         add_menu("Help", help_menu, "h")
 
     def _build_ui(self):
@@ -1914,14 +1928,20 @@ class FFmpegToolkit(ctk.CTk, *((TkinterDnD.DnDWrapper,) if TkinterDnD else ())):
         self._panels = {}
         self._nav_buttons = {}
 
+        # 11.6: one Files bar above every tool, instead of a pair of boxes per tool.
+        self._build_global_files_bar(self._content_panel)
+
         def _build_panel(name, build_fn):
             frame = ctk.CTkFrame(self._content_panel, fg_color="transparent")
+            self._building_panel = name  # tools register with the Files bar under this name
             build_fn(frame)
+            self._building_panel = None
             self._panels[name] = frame
 
         def _show_panel(name):
             for panel in self._panels.values():
                 panel.pack_forget()
+            self._switch_files_bar(name)  # before the panel, so the bar packs above it
             self._panels[name].pack(fill="both", expand=True)
             self._restore_empty_help(self._panels[name])
             for btn_name, btn in self._nav_buttons.items():
@@ -2460,10 +2480,9 @@ class FFmpegToolkit(ctk.CTk, *((TkinterDnD.DnDWrapper,) if TkinterDnD else ())):
         self._make_link(
             links, "github.com/SunflowerGUY", "https://github.com/SunflowerGUY"
         ).pack(anchor="w")
-        self._make_link(
-            links, "☕  Enjoying it? Buy us a coffee", DONATE_URL,
-            size=12, color=COFFEE, bold=True,
-        ).pack(anchor="w", pady=(4, 0))
+
+        about.add_coffee_card(body, "FFmpeg Toolkit", cup=coffee_cup_path(),
+                              wraplength=300).pack(fill="x", pady=(14, 0))
 
         ctk.CTkFrame(body, height=1, fg_color=BORDER).pack(fill="x", pady=14)
 
@@ -2504,37 +2523,6 @@ class FFmpegToolkit(ctk.CTk, *((TkinterDnD.DnDWrapper,) if TkinterDnD else ())):
         close.pack(side="right")
 
         dialog._logo = self._app_logo_image  # keep the image alive with the dialog
-        self._finish_small_dialog(dialog, close)
-
-    def _show_support_dialog(self):
-        """Help > Support: a friendly, no-pressure invitation to donate
-        (from coffee_support.py, restyled for the dashboard look)."""
-        dialog, body = self._open_small_dialog("Support FFmpeg Toolkit")
-
-        ctk.CTkLabel(
-            body, text="☕  Buy us a coffee", text_color="#ffffff",
-            font=ctk.CTkFont(size=20, weight="bold"),
-        ).pack(anchor="w")
-        ctk.CTkLabel(
-            body,
-            text="FFmpeg Toolkit is free and open source, brought to you by JELLY JAZZ.\n\n"
-                 "If it's useful to you, you can buy us a coffee - any amount, any time, "
-                 "entirely optional. It helps keep the music and the app going.",
-            wraplength=420, justify="left",
-        ).pack(anchor="w", pady=(10, 14))
-        ctk.CTkLabel(
-            body, text="Click the link to open our PayPal page:", text_color=MUTED,
-        ).pack(anchor="w")
-        self._make_link(
-            body, DONATE_URL.replace("https://", ""), DONATE_URL, size=16, bold=True,
-        ).pack(anchor="w", pady=(2, 0))
-        ctk.CTkLabel(
-            body, text="(opens in your web browser)", text_color=MUTED,
-            font=ctk.CTkFont(size=11),
-        ).pack(anchor="w", pady=(2, 0))
-
-        close = ctk.CTkButton(body, text="Close", width=90, command=dialog.destroy)
-        close.pack(anchor="e", pady=(18, 0))
         self._finish_small_dialog(dialog, close)
 
     def _embed_help_icon(self, log_box, index="1.0", size=16):
@@ -2639,6 +2627,297 @@ class FFmpegToolkit(ctk.CTk, *((TkinterDnD.DnDWrapper,) if TkinterDnD else ())):
             widget.dnd_bind("<<DropLeave>>", leave)
             widget.dnd_bind("<<Drop>>", drop)
 
+    # ---- 11.6: the global Files bar ------------------------------------------
+    # One Input File / Output File pair above every tool. Each tool registers
+    # with the bar as it is built (see _register_files_tool):
+    #   "file"   -- Input File + Output File; the output is re-named for each
+    #               tool as you switch to it (a name you type or browse to stays
+    #               while you stay on that tool, and its folder is kept for the
+    #               next tool's name, for the same input file)
+    #   "input"  -- Input File only (Inspect File)
+    #   "folder" -- the two batch tools: the bar becomes Source Folder + Output
+    #               Folder. The source starts as the input file's folder; the
+    #               output defaults to the tool's subfolder (PRORES, CONVERTED).
+    # Tools without a registration (Settings) hide the bar.
+
+    def _build_global_files_bar(self, parent):
+        self._file_tools = {}
+        self._active_files_tool = None
+        self._building_panel = None
+        self._files_buttons = []
+        self._files_input_seen = ""
+        # A folder the user chose for the output (by browsing or typing), kept
+        # for every tool's name while the input file stays the same.
+        self._out_dir_choice = {"input": None, "dir": None}
+
+        card, body = dashboard_card(parent)
+        self._files_card = card
+        self._files_title = ctk.CTkLabel(body, text="Files", font=ctk.CTkFont(size=14, weight="bold"),
+                                         anchor="w")
+        self._files_title.pack(fill="x", pady=(0, 6))
+
+        def make_row(holder, label, placeholder, command):
+            row = ctk.CTkFrame(holder, fg_color="transparent")
+            row.pack(fill="x", pady=(0, 5))
+            ctk.CTkLabel(row, text=label, width=100, anchor="w").pack(side="left", padx=(0, 5))
+            entry = ctk.CTkEntry(row, placeholder_text=placeholder)
+            entry.pack(side="left", fill="x", expand=True, padx=(0, 5))
+            button = ctk.CTkButton(row, text="Browse", width=80, command=command)
+            button.pack(side="left")
+            self._files_buttons.append(button)
+            return row, entry
+
+        self._file_rows = ctk.CTkFrame(body, fg_color="transparent")
+        self._file_input_row, self._global_input = make_row(
+            self._file_rows, "Input File:", "Select or drop an input file...", self._browse_global_input)
+        self._file_output_row, self._global_output = make_row(
+            self._file_rows, "Output File:", "Auto-generated or browse...", self._browse_global_output)
+
+        self._folder_rows = ctk.CTkFrame(body, fg_color="transparent")
+        _row, self._global_folder = make_row(
+            self._folder_rows, "Source Folder:", "Browse -- scans automatically...",
+            self._browse_global_folder)
+        _row, self._global_out_folder = make_row(
+            self._folder_rows, "Output Folder:", "Defaults to a subfolder of the source folder",
+            self._browse_global_out_folder)
+
+        self._global_input.bind("<FocusOut>", self._global_input_changed)
+        self._global_input.bind("<Return>", self._global_input_changed)
+        self._global_output.bind("<FocusOut>", lambda _e: self._note_output_folder())
+        self._global_folder.bind("<FocusOut>", lambda _e: self._global_folder_changed())
+        self._global_folder.bind("<Return>", lambda _e: self._global_folder_changed(force=True))
+        self._global_out_folder.bind("<FocusOut>", lambda _e: self._note_out_folder_choice())
+
+        self._make_drop_target(self._global_input, self._set_global_input)
+        self._make_drop_target(self._global_folder, self._set_global_folder, folder=True)
+
+        def dropped_out_folder(path):
+            self._set_entry(self._global_out_folder, path)
+            self._note_out_folder_choice()
+
+        self._make_drop_target(self._global_out_folder, dropped_out_folder, folder=True)
+
+    @staticmethod
+    def _set_entry(entry, text):
+        entry.delete(0, "end")
+        entry.insert(0, text)
+
+    def _register_files_tool(self, kind, **details):
+        """Called by a tool's builder: how the panel being built uses the Files
+        bar. Returns the tool's record (shared with the bar)."""
+        tool = {"kind": kind, **details}
+        if kind == "file":
+            tool.setdefault("callbacks", [])
+            tool["auto"] = {"input": None, "name": None}
+            tool["left_output"] = None
+        elif kind == "folder":
+            tool["scanned"] = None
+            tool["out_choice"] = {"src": None, "dir": None}
+        if self._building_panel:
+            self._file_tools[self._building_panel] = tool
+        return tool
+
+    def _files_tool(self):
+        return self._file_tools.get(self._active_files_tool)
+
+    def _switch_files_bar(self, name):
+        """Show the bar the way panel `name` uses it (or hide it)."""
+        old = self._files_tool()
+        if old is not None and old["kind"] == "file":
+            self._note_output_folder()
+            old["left_output"] = self._global_output.get().strip()
+        elif old is not None and old["kind"] == "folder":
+            self._note_out_folder_choice()
+
+        self._active_files_tool = name
+        tool = self._files_tool()
+        if tool is None:
+            self._files_card.pack_forget()
+            return
+        if not self._files_card.winfo_manager():
+            self._files_card.pack(fill="x", pady=(0, 10))
+
+        if tool["kind"] == "folder":
+            self._files_title.configure(text="Folders")
+            self._file_rows.pack_forget()
+            self._folder_rows.pack(fill="x")
+            if not self._global_folder.get().strip():
+                folder = os.path.dirname(self._global_input.get().strip())
+                if folder and os.path.isdir(folder):
+                    self._set_entry(self._global_folder, os.path.normpath(folder))
+            self._global_folder_changed()
+            return
+
+        self._files_title.configure(text="Files")
+        self._folder_rows.pack_forget()
+        self._file_rows.pack(fill="x")
+        if tool["kind"] == "file":
+            if not self._file_output_row.winfo_manager():
+                self._file_output_row.pack(fill="x", pady=(0, 5))
+            self._sync_file_tool(tool, from_switch=True)
+        else:
+            self._file_output_row.pack_forget()
+
+    # -- file mode
+
+    def _place_output(self, path, input_path):
+        """A tool's generated output name, moved into the folder the user chose
+        for this input file (if they chose one)."""
+        choice = self._out_dir_choice
+        if path and choice["dir"] and choice["input"] == input_path:
+            return os.path.join(choice["dir"], os.path.basename(path))
+        return path
+
+    def _sync_file_tool(self, tool, keep_custom=True, from_switch=False):
+        """Fill the Output File for `tool` and tell it about a new input file.
+        Remembers the last generated name, so a name the user has typed or
+        browsed to survives the Input box losing focus and pressing Run (only
+        its extension may change). A new input file, or a changed option such
+        as the LUFS target (keep_custom=False), re-asserts the generated name."""
+        input_path = self._global_input.get().strip()
+        if not input_path:
+            return
+        output = self._global_output
+        state = tool["auto"]
+        same_input = input_path == state["input"]
+        new_path = self._place_output(tool["namer"](input_path), input_path)
+        if from_switch:
+            # Put back what this tool's Output box held when it was last shown.
+            output.delete(0, "end")
+            if same_input and tool["left_output"]:
+                output.insert(0, tool["left_output"])
+        current = output.get().strip()
+        user_edited = bool(current) and current != state["name"]
+        if not keep_custom or not same_input or not user_edited:
+            self._set_entry(output, new_path)
+        else:
+            current_base, current_ext = os.path.splitext(current)
+            new_ext = os.path.splitext(new_path)[1]
+            if current_ext.lower() != new_ext.lower():
+                self._set_entry(output, current_base + new_ext)
+        state["input"] = input_path
+        state["name"] = new_path
+        # Switching back to a tool that already has this file loaded keeps its
+        # state (trim points, preview) instead of loading the file again.
+        if not (from_switch and same_input):
+            for callback in tool["callbacks"]:
+                callback(input_path)
+
+    def _note_output_folder(self):
+        """If the Output File is in a different folder from the generated name,
+        keep that folder for the other tools' names (for this input file)."""
+        tool = self._files_tool()
+        out = self._global_output.get().strip()
+        inp = self._global_input.get().strip()
+        if tool is None or tool["kind"] != "file" or not out or not inp:
+            return
+        out_dir = os.path.dirname(os.path.abspath(out))
+        auto_dir = os.path.dirname(os.path.abspath(tool["namer"](inp)))
+        if os.path.normcase(out_dir) != os.path.normcase(auto_dir):
+            self._out_dir_choice = {"input": inp, "dir": out_dir}
+        elif self._out_dir_choice["input"] == inp:
+            self._out_dir_choice = {"input": None, "dir": None}
+
+    def _set_global_input(self, path):
+        self._remember_folder(path)
+        self._set_entry(self._global_input, path)
+        self._global_input_changed()
+
+    def _global_input_changed(self, _event=None):
+        value = self._global_input.get().strip()
+        if value == self._files_input_seen:
+            return  # focus left the box without a change
+        self._files_input_seen = value
+        tool = self._files_tool()
+        if tool is not None and tool["kind"] == "file":
+            self._sync_file_tool(tool)
+
+    def _browse_global_input(self):
+        tool = self._files_tool() or {}
+        init_dir = self._get_initial_dir()
+        path = filedialog.askopenfilename(
+            filetypes=tool.get("file_filters") or VIDEO_FILTERS,
+            initialdir=init_dir if init_dir else None,
+        )
+        if path:
+            self._set_global_input(os.path.normpath(path))
+
+    def _browse_global_output(self):
+        tool = self._files_tool() or {}
+        current = self._global_output.get().strip()
+        path = filedialog.asksaveasfilename(
+            filetypes=tool.get("output_filetypes") or tool.get("file_filters") or VIDEO_FILTERS,
+            initialdir=(os.path.dirname(current) or None) if current else None,
+            initialfile=os.path.basename(current) if current else None,
+        )
+        if path:
+            self._set_entry(self._global_output, os.path.normpath(path))
+            self._note_output_folder()
+
+    # -- folder mode (the two batch tools)
+
+    def _set_global_folder(self, path):
+        self._set_entry(self._global_folder, path)
+        self._global_folder_changed()
+
+    def _global_folder_changed(self, force=False):
+        tool = self._files_tool()
+        if tool is None or tool["kind"] != "folder":
+            return
+        folder = self._global_folder.get().strip()
+        self._show_batch_out_folder(tool)
+        if force or folder != tool["scanned"]:
+            tool["scanned"] = folder
+            self.after(150, tool["on_folder"])
+
+    def _default_batch_out_folder(self, tool):
+        folder = self._global_folder.get().strip()
+        return os.path.join(folder, tool["subfolder"]) if folder else ""
+
+    def _show_batch_out_folder(self, tool):
+        choice = tool["out_choice"]
+        folder = self._global_folder.get().strip()
+        if choice["dir"] and choice["src"] == folder:
+            self._set_entry(self._global_out_folder, choice["dir"])
+        else:
+            self._set_entry(self._global_out_folder, self._default_batch_out_folder(tool))
+
+    def _note_out_folder_choice(self):
+        tool = self._files_tool()
+        if tool is None or tool["kind"] != "folder":
+            return
+        folder = self._global_folder.get().strip()
+        out = self._global_out_folder.get().strip()
+        default = self._default_batch_out_folder(tool)
+        if out and folder and os.path.normcase(os.path.abspath(out)) != os.path.normcase(
+                os.path.abspath(default)):
+            tool["out_choice"] = {"src": folder, "dir": out}
+        else:
+            tool["out_choice"] = {"src": None, "dir": None}
+
+    def _batch_output_dir(self):
+        """Where the active batch tool saves its files."""
+        self._note_out_folder_choice()
+        tool = self._files_tool()
+        out = self._global_out_folder.get().strip()
+        return out or (self._default_batch_out_folder(tool) if tool else "")
+
+    def _browse_global_folder(self):
+        init_dir = (self._global_folder.get().strip()
+                    or os.path.dirname(self._global_input.get().strip()) or None)
+        path = self._ask_folder_with_preview(initial_dir=init_dir, title="Select Source Folder")
+        if path:
+            self._set_global_folder(path)
+
+    def _browse_global_out_folder(self):
+        init_dir = self._global_out_folder.get().strip() or self._global_folder.get().strip() or None
+        if init_dir and not os.path.isdir(init_dir):
+            init_dir = os.path.dirname(init_dir)
+        path = self._ask_folder_with_preview(initial_dir=init_dir, title="Select Output Folder")
+        if path:
+            self._set_entry(self._global_out_folder, path)
+            self._note_out_folder_choice()
+
     def _build_tool_panel(
         self,
         parent,
@@ -2666,87 +2945,23 @@ class FFmpegToolkit(ctk.CTk, *((TkinterDnD.DnDWrapper,) if TkinterDnD else ())):
         output_filetypes = output_filetypes or file_filters
         opts = {"_input_change_callbacks": []}
 
-        _files_card, files_body = dashboard_card(parent, "Files")
-        input_frame = ctk.CTkFrame(files_body, fg_color="transparent")
-        input_frame.pack(fill="x", pady=(0, 5))
-
-        ctk.CTkLabel(input_frame, text="Input File:", width=label_width, anchor="w").pack(
-            side="left", padx=(0, 5)
+        # 11.6: the Input/Output File boxes are the global Files bar's.
+        input_entry = self._global_input
+        output_entry = self._global_output
+        tool = self._register_files_tool(
+            "file",
+            namer=lambda inp: output_namer(inp, opts),
+            callbacks=opts["_input_change_callbacks"],
+            file_filters=file_filters,
+            output_filetypes=output_filetypes,
         )
-        input_entry = ctk.CTkEntry(input_frame, placeholder_text="Select input file...")
-        input_entry.pack(side="left", fill="x", expand=True, padx=(0, 5))
-
-        output_frame = ctk.CTkFrame(files_body, fg_color="transparent")
-        output_frame.pack(fill="x")
-
-        ctk.CTkLabel(output_frame, text="Output File:", width=label_width, anchor="w").pack(
-            side="left", padx=(0, 5)
-        )
-        output_entry = ctk.CTkEntry(output_frame, placeholder_text="Auto-generated or browse...")
-        output_entry.pack(side="left", fill="x", expand=True, padx=(0, 5))
-
-        # Remembers the last auto-generated name, so a name the user has typed
-        # or browsed to survives the Input box losing focus and pressing Run
-        # (where only its extension may change). Choosing a new input file, or
-        # changing an option such as the LUFS target, re-asserts the generated
-        # name so its tag matches the new settings.
-        auto_state = {"input": None, "name": None}
 
         def update_output(*_args, keep_custom=True):
-            input_path = input_entry.get().strip()
-            if not input_path:
-                return
-            new_path = output_namer(input_path, opts)
-            current = output_entry.get().strip()
-            user_edited = bool(current) and current != auto_state["name"]
-            if not keep_custom or input_path != auto_state["input"] or not user_edited:
-                output_entry.delete(0, "end")
-                output_entry.insert(0, new_path)
-            else:
-                current_base, current_ext = os.path.splitext(current)
-                new_ext = os.path.splitext(new_path)[1]
-                if current_ext.lower() != new_ext.lower():
-                    output_entry.delete(0, "end")
-                    output_entry.insert(0, current_base + new_ext)
-            auto_state["input"] = input_path
-            auto_state["name"] = new_path
-            for callback in opts["_input_change_callbacks"]:
-                callback(input_path)
+            # The boxes are shared: only the tool on show may change them (a
+            # probe finishing after the user moved on must not).
+            if self._files_tool() is tool:
+                self._sync_file_tool(tool, keep_custom=keep_custom)
 
-        def browse_input():
-            init_dir = self._get_initial_dir()
-            path = filedialog.askopenfilename(
-                filetypes=file_filters, initialdir=init_dir if init_dir else None
-            )
-            if path:
-                self._remember_folder(path)
-                input_entry.delete(0, "end")
-                input_entry.insert(0, path)
-                update_output()
-
-        ctk.CTkButton(input_frame, text="Browse", width=80, command=browse_input).pack(
-            side="left"
-        )
-
-        def dropped_input(path):
-            self._remember_folder(path)
-            input_entry.delete(0, "end")
-            input_entry.insert(0, path)
-            update_output()
-
-        self._make_drop_target(input_entry, dropped_input)
-
-        def browse_output():
-            path = filedialog.asksaveasfilename(filetypes=output_filetypes)
-            if path:
-                output_entry.delete(0, "end")
-                output_entry.insert(0, path)
-
-        ctk.CTkButton(output_frame, text="Browse", width=80, command=browse_output).pack(
-            side="left"
-        )
-
-        input_entry.bind("<FocusOut>", update_output)
         opts["input_entry"] = input_entry
         opts["output_entry"] = output_entry
         opts["_update_output"] = update_output
@@ -5808,30 +6023,11 @@ class FFmpegToolkit(ctk.CTk, *((TkinterDnD.DnDWrapper,) if TkinterDnD else ())):
         log_box = ctk.CTkTextbox(parent, font=ctk.CTkFont(family=MONO_FONT, size=12))
         self._add_log_context_menu(log_box)
 
-        _source_card, source_body = dashboard_card(parent, "Source")
-        r1 = ctk.CTkFrame(source_body, fg_color="transparent")
-        r1.pack(fill="x", pady=(0, 4))
-        ctk.CTkLabel(r1, text="Source Folder:", width=110, anchor="w").pack(side="left")
-        folder_ent = ctk.CTkEntry(r1, placeholder_text="Browse -- scans automatically...")
-        folder_ent.pack(side="left", fill="x", expand=True, padx=(0, 5))
+        # 11.6: the Source / Output Folder are the global Files bar's (folder mode).
+        folder_ent = self._global_folder
+        self._register_files_tool("folder", subfolder="PRORES", on_folder=lambda: scan())
 
-        def browse_folder():
-            init_dir = folder_ent.get().strip() or None
-            p = self._ask_folder_with_preview(initial_dir=init_dir, title="Select Source Folder")
-            if p:
-                folder_ent.delete(0, "end")
-                folder_ent.insert(0, p)
-                parent.after(150, scan)
-
-        def dropped_folder(p):
-            folder_ent.delete(0, "end")
-            folder_ent.insert(0, p)
-            parent.after(150, scan)
-
-        self._make_drop_target(folder_ent, dropped_folder, folder=True)
-
-        ctk.CTkButton(r1, text="Browse", width=80, command=browse_folder).pack(side="left")
-
+        _source_card, source_body = dashboard_card(parent, "Options")
         r2 = ctk.CTkFrame(source_body, fg_color="transparent")
         r2.pack(fill="x")
         self._prores_options_row(r2, opts, label_width=110)
@@ -5879,9 +6075,10 @@ class FFmpegToolkit(ctk.CTk, *((TkinterDnD.DnDWrapper,) if TkinterDnD else ())):
         self._log_with_info_icon(log_box, (
             "ℹ️  Batch ProRes Export\n"
             "Converts every selected video in a folder to Apple ProRes, using the same settings as ProRes Export.\n"
-            "Converted files are saved into a PRORES subfolder as <name> [prores].mov.\n\n"
+            "Converted files are saved as <name> [prores].mov in the Output Folder above -- a PRORES\n"
+            "subfolder of the source folder unless you choose another.\n\n"
             + self._PRORES_HELP_OPTIMISATIONS +
-            "1. Click Browse and pick the folder -- its video files are listed below with checkboxes,\n"
+            "1. Click Browse beside Source Folder and pick the folder -- its video files are listed below with checkboxes,\n"
             "   along with each file's length and estimated ProRes size\n"
             "2. Tick/untick individual files\n"
             "3. Choose the Profile, HDR handling and Frame rate\n"
@@ -6023,8 +6220,7 @@ class FFmpegToolkit(ctk.CTk, *((TkinterDnD.DnDWrapper,) if TkinterDnD else ())):
             if not self._ffmpeg_path or not os.path.isfile(self._ffmpeg_path):
                 self._log(log_box, "Error: ffmpeg not found. Set its location in Settings.\n")
                 return
-            folder = folder_ent.get().strip()
-            out_dir = os.path.join(folder, "PRORES")
+            out_dir = self._batch_output_dir()  # 11.6: the Files bar's Output Folder
             total_size = sum(file_estimate(f)[0] or 0 for f in selected)
             if not self._prores_space_ok(out_dir, total_size, what="this batch"):
                 self._log(log_box, "Cancelled.\n")
@@ -6139,8 +6335,7 @@ class FFmpegToolkit(ctk.CTk, *((TkinterDnD.DnDWrapper,) if TkinterDnD else ())):
             threading.Thread(target=worker, daemon=True).start()
 
         run_btn.configure(command=convert_selected)
-        # A pasted/typed folder path scans on Enter too, not only via Browse.
-        folder_ent.bind("<Return>", lambda _e: scan())
+        # (A typed Source Folder scans on Enter: the Files bar does that.)
 
     @staticmethod
     def _remove_partial(path):
@@ -8861,34 +9056,12 @@ class FFmpegToolkit(ctk.CTk, *((TkinterDnD.DnDWrapper,) if TkinterDnD else ())):
         )
 
     def _build_inspect_tab(self, parent):
-        _file_card, file_body = dashboard_card(parent, "File")
-        input_frame = ctk.CTkFrame(file_body, fg_color="transparent")
-        input_frame.pack(fill="x")
+        # 11.6: the file comes from the global Files bar (Input File only).
+        input_entry = self._global_input
+        self._register_files_tool("input", file_filters=VIDEO_FILTERS)
 
-        ctk.CTkLabel(input_frame, text="Input File:", width=80, anchor="w").pack(
-            side="left", padx=(0, 5)
-        )
-        input_entry = ctk.CTkEntry(input_frame, placeholder_text="Select file to inspect...")
-        input_entry.pack(side="left", fill="x", expand=True, padx=(0, 5))
-
-        def browse_input():
-            path = filedialog.askopenfilename(filetypes=VIDEO_FILTERS)
-            if path:
-                input_entry.delete(0, "end")
-                input_entry.insert(0, path)
-
-        def dropped_input(path):
-            input_entry.delete(0, "end")
-            input_entry.insert(0, path)
-
-        self._make_drop_target(input_entry, dropped_input)
-
-        ctk.CTkButton(input_frame, text="Browse", width=80, command=browse_input).pack(
-            side="left"
-        )
-
-        inspect_actions = ctk.CTkFrame(file_body, fg_color="transparent")
-        inspect_actions.pack(anchor="e", pady=(10, 0))
+        inspect_actions = ctk.CTkFrame(parent, fg_color="transparent")
+        inspect_actions.pack(anchor="center", pady=(0, 5))
 
         inspect_btn = AccentButton(inspect_actions, text="Inspect", width=150)
         inspect_btn.pack(side="left", padx=(0, 6))
@@ -9044,52 +9217,15 @@ class FFmpegToolkit(ctk.CTk, *((TkinterDnD.DnDWrapper,) if TkinterDnD else ())):
             ("All files", "*.*"),
         ]
 
-        _files_card, files_body = dashboard_card(parent, "Files")
-        input_frame = ctk.CTkFrame(files_body, fg_color="transparent")
-        input_frame.pack(fill="x", pady=(0, 5))
-        ctk.CTkLabel(input_frame, text="Input File:", width=80, anchor="w").pack(
-            side="left", padx=(0, 5)
-        )
-        input_entry = ctk.CTkEntry(input_frame, placeholder_text="Select input file...")
-        input_entry.pack(side="left", fill="x", expand=True, padx=(0, 5))
-
-        def browse_input():
-            init_dir = self._get_initial_dir()
-            path = filedialog.askopenfilename(
-                filetypes=file_filters, initialdir=init_dir if init_dir else None
-            )
-            if path:
-                self._remember_folder(path)
-                input_entry.delete(0, "end")
-                input_entry.insert(0, path)
-
-        def dropped_input(path):
-            self._remember_folder(path)
-            input_entry.delete(0, "end")
-            input_entry.insert(0, path)
-
-        self._make_drop_target(input_entry, dropped_input)
-
-        ctk.CTkButton(input_frame, text="Browse", width=80, command=browse_input).pack(
-            side="left"
-        )
-
-        output_frame = ctk.CTkFrame(files_body, fg_color="transparent")
-        output_frame.pack(fill="x")
-        ctk.CTkLabel(output_frame, text="Output File:", width=80, anchor="w").pack(
-            side="left", padx=(0, 5)
-        )
-        output_entry = ctk.CTkEntry(output_frame, placeholder_text="Select output file...")
-        output_entry.pack(side="left", fill="x", expand=True, padx=(0, 5))
-
-        def browse_output():
-            path = filedialog.asksaveasfilename(filetypes=file_filters)
-            if path:
-                output_entry.delete(0, "end")
-                output_entry.insert(0, path)
-
-        ctk.CTkButton(output_frame, text="Browse", width=80, command=browse_output).pack(
-            side="left"
+        # 11.6: the files come from the global Files bar; the output is
+        # suggested as "<name> [custom].<ext>" and can be changed there.
+        input_entry = self._global_input
+        output_entry = self._global_output
+        self._register_files_tool(
+            "file",
+            namer=lambda inp: self._suffixed_output(inp, "_custom"),
+            file_filters=file_filters,
+            output_filetypes=file_filters,
         )
 
         _cmd_card, cmd_body = dashboard_card(parent, "Command")
@@ -9202,38 +9338,17 @@ class FFmpegToolkit(ctk.CTk, *((TkinterDnD.DnDWrapper,) if TkinterDnD else ())):
         log_box = ctk.CTkTextbox(parent, font=ctk.CTkFont(family=MONO_FONT, size=12))
         self._add_log_context_menu(log_box)
 
-        _source_card, source_body = dashboard_card(parent, "Source")
+        # 11.6: the Source / Output Folder are the global Files bar's (folder mode).
+        folder_ent = self._global_folder
+        self._register_files_tool("folder", subfolder="CONVERTED", on_folder=lambda: scan())
+
+        _source_card, source_body = dashboard_card(parent, "Options")
         r1 = ctk.CTkFrame(source_body, fg_color="transparent")
         r1.pack(fill="x", pady=(0, 4))
         ctk.CTkLabel(r1, text="Input Format:", width=110, anchor="w").pack(side="left")
         in_fmt = ctk.StringVar(value="WAV")
         ctk.CTkOptionMenu(r1, values=FORMATS, variable=in_fmt, width=120,
                           command=lambda v: parent.after(150, scan)).pack(side="left")
-
-        r2 = ctk.CTkFrame(source_body, fg_color="transparent")
-        r2.pack(fill="x", pady=4)
-        ctk.CTkLabel(r2, text="Source Folder:", width=110, anchor="w").pack(side="left")
-        folder_ent = ctk.CTkEntry(r2, placeholder_text="Browse -- scans automatically...")
-        folder_ent.pack(side="left", fill="x", expand=True, padx=(0, 5))
-
-        def browse_folder():
-            init_dir = folder_ent.get().strip() or None
-            p = self._ask_folder_with_preview(
-                initial_dir=init_dir, title="Select Source Folder"
-            )
-            if p:
-                folder_ent.delete(0, "end")
-                folder_ent.insert(0, p)
-                parent.after(150, scan)
-
-        def dropped_folder(p):
-            folder_ent.delete(0, "end")
-            folder_ent.insert(0, p)
-            parent.after(150, scan)
-
-        self._make_drop_target(folder_ent, dropped_folder, folder=True)
-
-        ctk.CTkButton(r2, text="Browse", width=80, command=browse_folder).pack(side="left")
 
         r3 = ctk.CTkFrame(source_body, fg_color="transparent")
         r3.pack(fill="x")
@@ -9277,12 +9392,13 @@ class FFmpegToolkit(ctk.CTk, *((TkinterDnD.DnDWrapper,) if TkinterDnD else ())):
         self._log_with_info_icon(log_box, (
             "ℹ️  Batch Audio Convert\n"
             "Converts all audio files of a chosen format in a folder to a new format.\n"
-            "Converted files are saved into a CONVERTED subfolder.\n\n"
+            "Converted files are saved in the Output Folder above -- a CONVERTED subfolder of the\n"
+            "source folder unless you choose another.\n\n"
             "Optimisations Applied:\n"
             "  - Case-Insensitive Path Scanning: Resolves duplicate asset detection bugs on Windows systems.\n"
             "  - Live Log Pipelines: Subprocess executions now output rendering frame progress markers interactively.\n\n"
             "1. Choose input audio format\n"
-            "2. Click Browse -- the folder picker lists both subfolders and files as you navigate, so you can "
+            "2. Click Browse beside Source Folder -- the folder picker lists both subfolders and files as you navigate, so you can "
             "see what's actually in each folder, then click \"Select This Folder\" at any point (no need to "
             "click a specific file) -- the folder is then scanned automatically and matching files are listed "
             "below with checkboxes\n"
@@ -9362,10 +9478,9 @@ class FFmpegToolkit(ctk.CTk, *((TkinterDnD.DnDWrapper,) if TkinterDnD else ())):
             selected = [f for f in files if file_vars.get(f) and file_vars[f].get()]
             if not selected:
                 return
-            folder = folder_ent.get().strip()
             fmt = out_fmt.get()
             ext = EXT[fmt]
-            out_dir = os.path.join(folder, "CONVERTED")
+            out_dir = self._batch_output_dir()  # 11.6: the Files bar's Output Folder
             os.makedirs(out_dir, exist_ok=True)
             args = list(CODEC[fmt])
             self._abort_event.clear()

@@ -32,6 +32,9 @@ NEW VERSIONS
 Drop the new ffmpeg_toolkit_v….py into this folder. The launcher always runs
 the newest version, so nothing else needs changing. You can delete old ones.
 
+From 11.7-L, keep jj_about_coffee_ctk.py and cup-of-coffee.png in this folder
+too: Help -> About needs them (copy them across with the new version once).
+
 
 DIFFERENCES FROM WINDOWS
 ------------------------
@@ -47,11 +50,11 @@ single self-contained program instead, in a terminal in this folder:
     .venv/bin/python -m pip install pyinstaller
     sudo apt install -y binutils
     .venv/bin/python -m PyInstaller --noconfirm --onefile --windowed \
-        --name ffmpeg_toolkit_v11-5-L --collect-data customtkinter \
-        --collect-all tkinterdnd2 \
-        ffmpeg_toolkit_v11-5-L.py
+        --name ffmpeg_toolkit_v11-7-L --collect-data customtkinter \
+        --collect-all tkinterdnd2 --add-data "cup-of-coffee.png:." \
+        ffmpeg_toolkit_v11-7-L.py
 
-The result is dist/ffmpeg_toolkit_v11-5-L (Linux programs have no .exe).
+The result is dist/ffmpeg_toolkit_v11-7-L (Linux programs have no .exe).
 - It uses the ffmpeg that install.sh installed; ffmpeg isn't bundled inside it.
 - A program built on one Mint/Ubuntu version runs on that version and newer,
   so build on the oldest version you want to support.
